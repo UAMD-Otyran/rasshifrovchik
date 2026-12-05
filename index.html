@@ -51,6 +51,12 @@
     <button type="button" id="reverse-video" aria-pressed="false">Видео задом наперёд</button>
     <button type="button" id="record-reverse-video" aria-pressed="false">Записать обратное видео</button>
   </form>
+  <div class="row media-controls">
+    <button type="button" id="video-morse">Распознать Морзе по звуку</button>
+    <button type="button" id="video-morse-send" hidden>Проверить код в тексте</button>
+  </div>
+  <p id="video-morse-status" class="sub" role="status" hidden></p>
+  <pre id="video-morse-result" hidden></pre>
   <p id="video-playback" class="sub" role="status" hidden></p>
   <div id="video-reverse-timeline" class="media-timeline" hidden>
     <label class="sub" for="video-reverse-position">Время в оригинале</label>
@@ -15643,7 +15649,7 @@ const visualSliders = {
   radius: value => value+' px'
 };
 let visualSource, visualLayout, visualPoint, videoUrl;
-let videoFile, videoReverse, videoReverseTrack, videoDurationHint = 0;
+let videoFile, videoAudio, videoReverse, videoReverseTrack, videoDurationHint = 0;
 let visualGeneration = 0, paintRequest = 0, qrTimer = 0;
 let turn = 0, flipX = false, flipY = false, qrText = '';
 
@@ -15868,7 +15874,9 @@ function closeVisualSource() {
   clearQr();
   $('visual-editor').hidden = $('visual-editor').disabled = true;
   $('video-tools').hidden = true;
-  videoFile = videoReverseTrack = null;
+  videoFile = videoAudio = videoReverseTrack = null;
+  $('video-morse').disabled = false;
+  $('video-morse-status').hidden = $('video-morse-result').hidden = $('video-morse-send').hidden = true;
   videoDurationHint = 0;
   if (videoUrl) {
     const oldUrl = videoUrl;
@@ -15968,7 +15976,7 @@ async function prepareVideoReverseSound(playback,duration) {
     const context = getAudioContext();
     await context.resume();
     if (playback!==videoReverse) return;
-    videoReverseTrack ||= decodeAudioFile(videoFile,duration).then(buffer=>reverseAudioBuffer(context,buffer)).catch(()=>null);
+    videoReverseTrack ||= getVideoAudio(duration).then(buffer=>reverseAudioBuffer(context,buffer)).catch(()=>null);
     playback.buffer = await videoReverseTrack;
     playback.context = context;
   } catch {
@@ -16152,6 +16160,70 @@ $('image-export').onclick = () => {
     downloadBlob(blob,filename);
   },'image/png');
 };
+
+function getVideoAudio(duration) {
+  if (!videoAudio) {
+    const pending = decodeAudioFile(videoFile,duration).catch(error=>{
+      if (videoAudio===pending) videoAudio = null;
+      throw error;
+    });
+    videoAudio = pending;
+  }
+  return videoAudio;
+}
+function detectVideoMorse(buffer,channel) {
+  const sample = signalReader(buffer,channel);
+  const stride = Math.max(1,Math.floor(buffer.sampleRate/6000));
+  const count = Math.max(1,Math.round(buffer.sampleRate*.01/stride));
+  const levels = [];
+  for (let start=0;start+count*stride<=buffer.length;start+=count*stride) {
+    let energy = 0;
+    for (let i=0;i<count;i++) {
+      const value = sample(start+i*stride);
+      energy += value*value;
+    }
+    levels.push(Math.sqrt(energy/count));
+  }
+  return morseFromLevels(levels);
+}
+$('video-morse').onclick = async () => {
+  if (!videoFile) return;
+  const generation = visualGeneration;
+  const status = $('video-morse-status');
+  const result = $('video-morse-result');
+  const send = $('video-morse-send');
+  $('video-morse').disabled = true;
+  status.hidden = false;
+  result.hidden = send.hidden = true;
+  status.textContent = 'Ищу короткие и длинные сигналы в звуке видео…';
+  try {
+    const audio = await getVideoAudio(getVideoDuration());
+    if (generation!==visualGeneration) return;
+    const channels = audio.numberOfChannels>1 ? ['mix','left','right','difference'] : ['left'];
+    let code = '';
+    for (const channel of channels) {
+      code = detectVideoMorse(audio,channel);
+      if (code) break;
+    }
+    if (!code) {
+      status.textContent = 'Уверенных совпадений с Морзе нет. Сигналы лучше различимы на тихом фоне.';
+      return;
+    }
+    status.textContent = 'Возможное сообщение Морзе';
+    result.textContent = [
+      code,
+      'Латиница · '+morse(code,en,morseCodes),
+      'Кириллица · '+morse(code,ru32,morseRu)
+    ].join('\n');
+    result.hidden = send.hidden = false;
+    send.onclick = () => nextInput(code);
+  } catch (error) {
+    if (generation===visualGeneration) status.textContent = error.name==='Error' ? error.message :
+      'Браузер не смог прочитать звук видео. Попробуй MP4 или WebM со звуковой дорожкой.';
+  } finally {
+    if (generation===visualGeneration) $('video-morse').disabled = false;
+  }
+};
 let audioContext, audioBuffer, audioUrl, reversedAudio, reverseSource, reverseAudioJob = 0;
 let audioGeneration = 0, spectrumGeneration = 0;
 let spectrumPlot, spectrumSelection;
@@ -16299,6 +16371,9 @@ function parseTones(sample, rate, start, end) {
     length++;
   }
   if(prior && length>=2) bursts.push(prior);
+  return {dtmf:bursts.length>=2 ? bursts.join('') : '', code:morseFromLevels(frames)};
+}
+function morseFromLevels(frames) {
   let peak = 0;
   for(const level of frames) peak=Math.max(peak,level);
   const runs = [];
@@ -16317,7 +16392,7 @@ function parseTones(sample, rate, start, end) {
       if(morse(code,en,morseCodes).includes('�') && morse(code,ru32,morseRu).includes('�')) code='';
     }
   }
-  return {dtmf:bursts.length>=2 ? bursts.join('') : '', code};
+  return code;
 }
 function audioInterval(buffer) {
   const rate = buffer.sampleRate;

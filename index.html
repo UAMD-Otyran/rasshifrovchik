@@ -23,7 +23,6 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
-<button type="button" data-tab="record" aria-pressed="false">Запись</button>
 <button type="button" data-tab="archive" aria-pressed="false">RAR</button>
 </nav>
 <section id="text-panel">
@@ -164,21 +163,6 @@
     <button id="fsk-send" type="button" hidden>Проверить биты в тексте</button>
   </details>
 </div>
-</section>
-<section id="record-panel" class="box" hidden>
-  <h2>Запись</h2>
-  <div class="row">
-    <label>Источник <select id="record-kind"><option value="mic">Микрофон</option><option value="camera">Камера со звуком</option><option value="silent">Камера без звука</option></select></label>
-    <button type="button" class="primary" id="record-start">Начать запись</button>
-    <button type="button" id="record-stop" disabled>Остановить</button>
-  </div>
-  <p id="record-status" role="status">Браузер запросит разрешение на выбранный источник.</p>
-  <video id="record-video" class="video-player" playsinline hidden></video>
-  <audio id="record-audio" controls hidden></audio>
-  <div class="row" id="record-result" hidden>
-    <button type="button" id="record-open">Открыть в расшифровчике</button>
-    <button type="button" id="record-save">Сохранить запись</button>
-  </div>
 </section>
 <section id="archive-panel" class="box" hidden>
   <h2>RAR-архив</h2>
@@ -15579,10 +15563,6 @@ function tab(name) {
     stopReverse();
     $('player').pause();
   }
-  if (name!=='record') {
-    $('record-video').pause();
-    $('record-audio').pause();
-  }
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === name;
     button.classList.toggle('active',active);
@@ -15669,7 +15649,7 @@ const visualSliders = {
   radius: value => value+' px'
 };
 let visualSource, visualLayout, visualPoint, videoUrl;
-let videoFile, videoAudio, videoReverse, videoReverseTrack, videoDurationHint = 0;
+let videoFile, videoAudio, videoReverse, videoReverseTrack;
 let visualGeneration = 0, paintRequest = 0, qrTimer = 0;
 let turn = 0, flipX = false, flipY = false, qrText = '';
 
@@ -15897,7 +15877,6 @@ function closeVisualSource() {
   videoFile = videoAudio = videoReverseTrack = null;
   $('video-morse').disabled = false;
   $('video-morse-status').hidden = $('video-morse-result').hidden = $('video-morse-actions').hidden = true;
-  videoDurationHint = 0;
   if (videoUrl) {
     const oldUrl = videoUrl;
     videoUrl = null;
@@ -15914,7 +15893,6 @@ async function loadVisual(file,kind) {
   if (kind==='video') {
     $('image-status').textContent = 'Читаю видео…';
     videoFile = file;
-    videoDurationHint = recordingDurations.get(file) || 0;
     videoUrl = URL.createObjectURL(file);
     video.src = videoUrl;
     return;
@@ -15960,7 +15938,6 @@ function seekVideo(time) {
 }
 function getVideoDuration() {
   if (Number.isFinite(video.duration) && video.duration>0) return video.duration;
-  if (videoDurationHint) return videoDurationHint;
   const end = video.seekable.length && video.seekable.end(video.seekable.length-1);
   return Number.isFinite(end) ? end : 0;
 }
@@ -16792,29 +16769,16 @@ $('video-morse').onclick = () => {
     return {start:Math.floor(start*audio.sampleRate),end:audio.length};
   });
 };
-const recordingDurations = new WeakMap();
-const recordVideo = $('record-video');
-const recordAudio = $('record-audio');
-let activeRecording, recordedFile, recordingUrl;
-
-function recordingFormat(camera) {
-  const candidates = camera ?
-    ['video/webm;codecs=vp8,opus','video/webm','video/mp4'] :
-    ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm'];
-  return candidates.find(type=>MediaRecorder.isTypeSupported(type));
-}
-function recordStatus(message) {
-  $('record-status').textContent = message;
-}
 function turnOffStream(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
-function createMediaRecording(stream,camera,videoBitsPerSecond=2_000_000) {
-  const mimeType = recordingFormat(camera);
-  const options = camera ? {videoBitsPerSecond,audioBitsPerSecond:128_000} : {audioBitsPerSecond:128_000};
+function createVideoRecording(stream,videoBitsPerSecond) {
+  const mimeType = ['video/webm;codecs=vp8,opus','video/webm','video/mp4']
+    .find(type=>MediaRecorder.isTypeSupported(type));
+  const options = {videoBitsPerSecond,audioBitsPerSecond:128_000};
   if (mimeType) options.mimeType = mimeType;
   const recorder = new MediaRecorder(stream,options);
-  return {stream,recorder,camera,parts:[],bytes:0,started:0,stopped:0};
+  return {stream,recorder,parts:[],bytes:0,started:0,stopped:0};
 }
 function appendMediaChunk(session,data) {
   if (!data.size) return false;
@@ -16874,7 +16838,7 @@ async function keepWebmSegmentStreaming(blob) {
 async function finishMediaFile(session,basename) {
   if (session.error || !session.parts.length) throw Error('Не удалось сохранить запись.');
   const type = (session.parts[0].type || session.recorder.mimeType).split(';')[0].toLowerCase();
-  const extension = ({'video/webm':'webm','audio/webm':'webm','video/mp4':'mp4','audio/mp4':'m4a','audio/ogg':'ogg'})[type];
+  const extension = ({'video/webm':'webm','video/mp4':'mp4'})[type];
   if (!extension) throw Error('Браузер записал файл в неподдерживаемом формате.');
   const duration = Math.max(1,(session.stopped||performance.now())-session.started);
   let blob = new Blob(session.parts,{type});
@@ -16885,117 +16849,9 @@ async function finishMediaFile(session,basename) {
   }
   if (blob.size>MAX_FILE_BYTES) throw Error('Запись превысила 200 МБ. Попробуй записать более короткий фрагмент.');
   const file = new File([blob],basename+'.'+extension,{type});
-  await inspectFile(file,[session.camera?'video':'audio']);
-  recordingDurations.set(file,duration/1000);
+  await inspectFile(file,['video']);
   return file;
 }
-function resetRecordingPreview() {
-  for (const player of [recordVideo,recordAudio]) {
-    player.pause();
-    player.removeAttribute('src');
-    player.load();
-    player.hidden = true;
-  }
-  recordVideo.srcObject = null;
-  if (recordingUrl) URL.revokeObjectURL(recordingUrl);
-  recordingUrl = null;
-  $('record-result').hidden = true;
-}
-function recordControls(busy,canStop=false) {
-  $('record-start').disabled = $('record-kind').disabled = busy;
-  $('record-stop').disabled = !canStop;
-}
-function updateRecordingStatus(session) {
-  const seconds = Math.floor((performance.now()-session.started)/1000);
-  const time = Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
-  recordStatus('Идёт запись · '+time+' · '+(session.bytes/1_000_000).toFixed(1)+' МБ');
-}
-function stopRecording() {
-  const session = activeRecording;
-  if (!session || session.recorder.state==='inactive') return;
-  session.stopped = performance.now();
-  recordControls(true);
-  recordStatus('Сохраняю запись…');
-  session.recorder.stop();
-}
-async function finishRecording(session) {
-  turnOffStream(session.stream);
-  clearInterval(session.timer);
-  recordVideo.srcObject = null;
-  if (session!==activeRecording) return;
-  try {
-    const file = await finishMediaFile(session,session.camera?'video-recording':'audio-recording');
-    recordedFile = file;
-    recordingUrl = URL.createObjectURL(file);
-    const player = session.camera ? recordVideo : recordAudio;
-    player.muted = false;
-    player.controls = true;
-    player.src = recordingUrl;
-    player.hidden = false;
-    $('record-result').hidden = false;
-    recordStatus((session.limited?'Достигнут лимит записи. ':'')+'Запись готова · '+(file.size/1_000_000).toFixed(2)+' МБ.');
-  } catch (error) {
-    recordVideo.hidden = recordAudio.hidden = true;
-    recordStatus(error.message);
-  } finally {
-    activeRecording = null;
-    recordControls(false);
-  }
-}
-$('record-start').onclick = async () => {
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined') {
-    recordStatus('Для записи открой страницу в браузере с доступом к микрофону и камере.');
-    return;
-  }
-  recordControls(true);
-  recordStatus('Жду разрешение браузера…');
-  const kind = $('record-kind').value;
-  const camera = kind!=='mic';
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio:kind!=='silent',
-      video:camera ? {width:{ideal:1280},height:{ideal:720}} : false
-    });
-    const session = createMediaRecording(stream,camera);
-    const {recorder} = session;
-    recorder.ondataavailable = event=>{
-      if (appendMediaChunk(session,event.data)) stopRecording();
-    };
-    recorder.onstop = ()=>finishRecording(session);
-    recorder.onerror = () => { session.error = true; stopRecording(); };
-    session.started = performance.now();
-    recorder.start(500);
-    activeRecording = session;
-    recordedFile = null;
-    resetRecordingPreview();
-    if (camera) {
-      recordVideo.muted = true;
-      recordVideo.controls = false;
-      recordVideo.srcObject = stream;
-      recordVideo.hidden = false;
-      recordVideo.play().catch(()=>{});
-    }
-    updateRecordingStatus(session);
-    session.timer = setInterval(()=>updateRecordingStatus(session),1000);
-    recordControls(true,true);
-  } catch (error) {
-    if (stream) turnOffStream(stream);
-    recordControls(false);
-    recordStatus(error.name==='NotAllowedError' ? 'Браузер не дал доступ к выбранному источнику.' :
-      'Не удалось начать запись. Проверь, подключены ли камера или микрофон.');
-  }
-};
-$('record-stop').onclick = stopRecording;
-$('record-open').onclick = () => {
-  if (recordedFile) dispatchFile(recordedFile);
-};
-$('record-save').onclick = () => {
-  if (recordedFile) downloadBlob(recordedFile,recordedFile.name);
-};
-window.addEventListener('pagehide',()=>{
-  if (activeRecording) turnOffStream(activeRecording.stream);
-});
 let reverseRecording, reverseRecordedFile, reverseRecordingUrl;
 const reverseRecordedPlayer = $('reverse-export-player');
 
@@ -17051,7 +16907,7 @@ function startReverseRecording(playback) {
     if (!videoTrack) throw Error('Не удалось захватить кадры для записи.');
     const destination = playback.buffer && playback.context.createMediaStreamDestination();
     if (destination) for (const track of destination.stream.getAudioTracks()) stream.addTrack(track);
-    const session = createMediaRecording(stream,true,4_000_000);
+    const session = createVideoRecording(stream,4_000_000);
     Object.assign(session,{canvas,canvasContext,videoTrack,destination});
     const {recorder} = session;
     recorder.ondataavailable = event=>{

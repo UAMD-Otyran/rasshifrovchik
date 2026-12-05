@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob:; worker-src blob:; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob:; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Расшифровчик</title>
 <style>
 :root{color-scheme:dark;--bg:#131810;--panel:#1e261a;--line:#3a4832;--ink:#f0f4e8;--muted:#b3bea9;--accent:#d5f579}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:radial-gradient(ellipse at 85% 0,#2b381e,transparent 48%),var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1060px;margin:auto;padding:44px 22px 70px}header{margin-bottom:28px}h1{font-size:clamp(2.15rem,6vw,4rem);letter-spacing:-.06em;line-height:1;margin:0 0 14px}h2{margin:0 0 10px;font-size:1.33rem}p{margin:6px 0;color:var(--muted)}.box,article{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}nav,.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}nav{margin-bottom:14px}button,input,select,textarea{font:inherit;color:inherit;background:#141b12;border:1px solid var(--line);border-radius:8px;padding:8px 11px}button{cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.active,.primary{background:var(--accent);color:#222a15;border-color:var(--accent);font-weight:650}textarea{display:block;width:100%;min-height:136px;resize:vertical;font-family:monospace;margin:6px 0 12px}label{display:block}input[type=file]{max-width:100%}#key{width:200px;max-width:100%}.sub{font-size:.88rem;color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:10px;margin-top:12px}.result-head{justify-content:space-between;gap:4px}article h3{margin:0;font-size:1rem;color:var(--accent)}pre{margin:9px 0;font-size:.94rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}article button{font-size:.8rem;padding:4px 8px}#status{margin-top:16px}canvas,audio{display:block;max-width:100%;margin:14px 0}canvas{background:#111;border:1px solid var(--line);height:auto}.drop{outline:2px dashed var(--accent)}.media-controls{margin-top:12px}details{margin-top:14px}summary{cursor:pointer}
@@ -13,7 +13,6 @@
 .visual-stage{position:relative;overflow:hidden;width:fit-content;max-width:100%;margin:12px 0;border:1px solid var(--line);background:repeating-conic-gradient(#242824 0% 25%,#181b18 0% 50%) 0/16px 16px}.visual-stage:focus-within{outline:2px solid var(--accent);outline-offset:2px}.visual-stage canvas{margin:0;border:0;background:transparent;cursor:crosshair}.point-marker{position:absolute;width:16px;height:16px;border:1px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;transform:translate(-50%,-50%);pointer-events:none}.point-marker::before,.point-marker::after{content:"";position:absolute;background:#fff;box-shadow:0 0 0 1px #000;inset:50% auto auto 50%;transform:translate(-50%,-50%)}.point-marker::before{width:22px;height:1px}.point-marker::after{width:1px;height:22px}
 #image-status,#audio-decoded,#fsk-bits{overflow-wrap:anywhere}#spectrum{cursor:crosshair}.audio-measure{min-height:1.5em}
 .media-timeline{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:4px 12px;align-items:center;margin:10px 0 0}.media-timeline input{grid-column:1/-1;margin:0;width:100%;padding:2px 0;accent-color:var(--accent)}.media-timeline output{font-variant-numeric:tabular-nums;white-space:nowrap}.media-result{margin:14px 0}.media-result video{margin-top:6px}
-.youtube-url{flex:1;min-width:min(230px,100%)}.youtube-url input{width:100%}.youtube-player{width:min(100%,820px);aspect-ratio:16/9;min-height:200px;margin:14px 0;background:#111;border-radius:10px;overflow:hidden}.youtube-player.youtube-short{width:min(100%,360px);aspect-ratio:9/16}.youtube-player iframe{display:block;border:0;width:100%;height:100%}.youtube-link{color:var(--accent)}
 </style>
 <main id="drop">
 <header>
@@ -24,7 +23,6 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
-<button type="button" data-tab="youtube" aria-pressed="false">YouTube и Shorts</button>
 <button type="button" data-tab="archive" aria-pressed="false">Архивы</button>
 <button type="button" data-tab="file" aria-pressed="false">Файлы</button>
 </nav>
@@ -167,26 +165,6 @@
     <button id="fsk-send" type="button" hidden>Проверить биты в тексте</button>
   </details>
 </div>
-</section>
-<section id="youtube-panel" class="box" hidden>
-  <h2>YouTube и Shorts</h2>
-  <form id="youtube-form" class="row">
-    <label class="youtube-url">Ссылка на видео <input id="youtube-url" type="text" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" maxlength="2048" required></label>
-    <button type="submit" class="primary">Открыть видео</button>
-  </form>
-  <p id="youtube-status" class="sub" role="status"></p>
-  <div id="youtube-player" class="youtube-player" hidden></div>
-  <div id="youtube-controls" class="row" hidden>
-    <form id="youtube-seek" class="row">
-      <label>Начать с секунды <input id="youtube-time" class="compact-input" type="number" min="0" max="31536000" step="1" value="0" required></label>
-      <button type="submit">Перейти</button>
-    </form>
-    <a id="youtube-open-original" class="youtube-link" target="_blank" rel="noopener noreferrer">Открыть на YouTube</a>
-  </div>
-  <div class="media-controls">
-    <label>Видео или аудиофайл для анализа <input id="youtube-local-file" type="file" accept="video/*,audio/*,.mkv,.avi,.mov"></label>
-    <p class="sub">Для спектрограммы, Морзе, кадров и обратного воспроизведения загрузи файл с устройства.</p>
-  </div>
 </section>
 <section id="archive-panel" class="box" hidden>
   <h2>Архивы</h2>
@@ -15753,7 +15731,6 @@ function decodeText(raw, key) {
   return results.sort((a,b)=>b.rank-a.rank);
 }
 function tab(name) {
-  if (name!=='youtube') stopYoutubePreview();
   if (name!=='image') {
     stopVideoReverse(false);
     $('video-player').pause();
@@ -16368,6 +16345,13 @@ function getVideoAudio(duration) {
   }
   return videoAudio;
 }
+
+$('video-analyze-audio').onclick = () => {
+  if (!videoFile) return;
+  const file = videoFile;
+  tab('audio');
+  loadAudio(file);
+};
 let audioContext, audioBuffer, audioUrl, reversedAudio, reverseSource, reverseAudioJob = 0;
 let audioGeneration = 0, spectrumGeneration = 0;
 let spectrumPlot, spectrumSelection;
@@ -17651,98 +17635,6 @@ function queueFileScan(file) {
     finishScan(id,{failed:true});
   }
 }
-const youtubeOrigin = 'https://www.youtube-nocookie.com';
-const youtubeHosts = new Set(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be','www.youtu.be','youtube-nocookie.com','www.youtube-nocookie.com']);
-const youtubeId = /^[A-Za-z0-9_-]{11}$/;
-const maxYoutubeTime = 31_536_000;
-let currentYoutubeVideo;
-
-function youtubeSeconds(value) {
-  if (!value) return 0;
-  if (/^\d+s?$/.test(value)) return Math.min(maxYoutubeTime,parseInt(value,10));
-  const parts = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(value);
-  if (!parts) return 0;
-  return Math.min(maxYoutubeTime,Number(parts[1]||0)*3600+Number(parts[2]||0)*60+Number(parts[3]||0));
-}
-function parseYoutubeVideo(input) {
-  let url;
-  try {
-    const text = input.trim();
-    url = new URL(/^[a-z][a-z\d+.-]*:/i.test(text) ? text : 'https://'+text);
-  } catch {
-    return null;
-  }
-  if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.port || !youtubeHosts.has(url.hostname)) return null;
-  const path = url.pathname.split('/').filter(Boolean);
-  const short = path.length===2 && path[0]==='shorts';
-  const shared = url.hostname==='youtu.be' || url.hostname==='www.youtu.be';
-  let id;
-  if (shared && path.length===1) id = path[0];
-  else if (!shared && path.length===1 && path[0]==='watch') id = url.searchParams.get('v');
-  else if (!shared && path.length===2 && ['shorts','embed','live'].includes(path[0])) id = path[1];
-  if (!id || !youtubeId.test(id)) return null;
-  const time = url.searchParams.get('t') || url.searchParams.get('start') || new URLSearchParams(url.hash.slice(1)).get('t');
-  return {id,short,time:youtubeSeconds(time)};
-}
-function stopYoutubePreview() {
-  const target = $('youtube-player');
-  if (target.childElementCount) {
-    target.replaceChildren();
-    target.hidden = true;
-  }
-}
-function showYoutubeVideo(video,time) {
-  const target = $('youtube-player');
-  const embedded = new URL('/embed/'+video.id,youtubeOrigin);
-  const source = new URL(video.short?'/shorts/'+video.id:'/watch','https://www.youtube.com');
-  if (!video.short) source.searchParams.set('v',video.id);
-  if (time) {
-    embedded.searchParams.set('start',time);
-    source.searchParams.set('t',time+'s');
-  }
-  embedded.searchParams.set('playsinline','1');
-  const player = document.createElement('iframe');
-  player.src = embedded.href;
-  player.title = video.short ? 'Плеер YouTube Shorts' : 'Плеер YouTube';
-  player.referrerPolicy = 'strict-origin-when-cross-origin';
-  player.allow = 'fullscreen; encrypted-media; picture-in-picture';
-  player.allowFullscreen = true;
-  target.classList.toggle('youtube-short',video.short);
-  target.replaceChildren(player);
-  target.hidden = false;
-  $('youtube-open-original').href = source.href;
-  $('youtube-controls').hidden = false;
-  $('youtube-status').textContent = 'Если ролик запрещено встраивать, открой его на YouTube.';
-}
-$('youtube-form').onsubmit = event => {
-  event.preventDefault();
-  const parsed = parseYoutubeVideo($('youtube-url').value);
-  if (!parsed) {
-    currentYoutubeVideo = null;
-    stopYoutubePreview();
-    $('youtube-controls').hidden = true;
-    $('youtube-status').textContent = 'Вставь ссылку на конкретное видео YouTube или Shorts.';
-    return;
-  }
-  currentYoutubeVideo = parsed;
-  $('youtube-time').value = parsed.time;
-  showYoutubeVideo(parsed,parsed.time);
-};
-$('youtube-seek').onsubmit = event => {
-  event.preventDefault();
-  if (currentYoutubeVideo) showYoutubeVideo(currentYoutubeVideo,$('youtube-time').valueAsNumber || 0);
-};
-$('youtube-local-file').onchange = event => {
-  const [file] = event.target.files;
-  event.target.value = '';
-  if (file) dispatchFile(file,['video','audio']);
-};
-$('video-analyze-audio').onclick = () => {
-  if (!videoFile) return;
-  const file = videoFile;
-  tab('audio');
-  loadAudio(file);
-};
 
 </script>
 </html>

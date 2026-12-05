@@ -23,7 +23,8 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
-<button type="button" data-tab="archive" aria-pressed="false">RAR</button>
+<button type="button" data-tab="archive" aria-pressed="false">Архивы</button>
+<button type="button" data-tab="file" aria-pressed="false">Файлы</button>
 </nav>
 <section id="text-panel">
 <div class="box">
@@ -165,10 +166,11 @@
 </div>
 </section>
 <section id="archive-panel" class="box" hidden>
-  <h2>RAR-архив</h2>
-  <label>Выбери архив <input id="archive-file" type="file" accept=".rar,application/vnd.rar,application/x-rar-compressed"></label>
+  <h2>Архивы</h2>
+  <label>Выбери архив <input id="archive-file" type="file" accept=".rar,.zip,.tar,.gz,.tgz,.docx,.xlsx,.pptx,.epub,.apk,.jar,.odt,.ods,.odp"></label>
   <form id="archive-form" class="row media-controls">
-    <label>Пароль <input id="archive-password" type="password" autocomplete="off" maxlength="255" placeholder="Если архив запаролен"></label>
+    <button type="button" id="archive-back" hidden>К родительскому архиву</button>
+    <label id="archive-password-label">Пароль <input id="archive-password" type="password" autocomplete="off" maxlength="255" placeholder="Если архив запаролен"></label>
     <button type="submit" class="primary" id="archive-list" disabled>Показать файлы</button>
     <button type="button" id="archive-zip" disabled>Собрать ZIP без пароля</button>
     <button type="button" id="archive-cancel" hidden>Отменить</button>
@@ -176,6 +178,18 @@
   <p id="archive-status" role="status">До 200 МБ на архив и на его содержимое после распаковки.</p>
   <button type="button" id="archive-save-zip" hidden>Сохранить ZIP</button>
   <ul class="entry-list" id="archive-entries" aria-label="Файлы архива"></ul>
+</section>
+<section id="file-panel" class="box" hidden>
+  <h2>Просмотр файла</h2>
+  <label>Выбери файл <input id="file-preview-input" type="file"></label>
+  <p id="file-preview-info" class="sub" role="status"></p>
+  <div class="row" id="file-preview-controls" hidden>
+    <label>Вид <select id="file-preview-mode"><option value="text">Текст</option><option value="hex">HEX</option><option value="strings">Читаемые строки</option></select></label>
+    <label>Смещение, байт <input id="file-preview-offset" type="number" min="0" value="0" step="1"></label>
+    <button type="button" id="file-preview-next">Следующий блок</button>
+    <button type="button" id="file-preview-send">Проверить в тексте</button>
+  </div>
+  <pre id="file-preview-value"></pre>
 </section>
 <p class="sub file-limit">До 200 МБ на файл. Файлы, записи и пароли обрабатываются на устройстве.</p>
 </main>
@@ -11522,6 +11536,120 @@ function archivePath(name,directory=false) {
     /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) return null;
   return parts.join('/')+(directory?'/':'');
 }
+async function readBounded(stream,limit) {
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      size+=value.byteLength;
+      if (size>limit) throw Error('ARCHIVE_SIZE');
+      chunks.push(value);
+    }
+    return new Blob(chunks);
+  } catch (error) {
+    await reader.cancel().catch(()=>{});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+async function zipEntries(file,limit) {
+  const tail = new DataView(await file.slice(-65557).arrayBuffer());
+  let end = tail.byteLength-22;
+  for (;end>=0;end--) {
+    if (tail.getUint32(end,true)===0x06054b50 && end+22+tail.getUint16(end+20,true)===tail.byteLength) break;
+  }
+  if (end<0) throw Error('ARCHIVE_ENTRY');
+  const count = tail.getUint16(end+10,true);
+  const offset = tail.getUint32(end+16,true);
+  const size = tail.getUint32(end+12,true);
+  if (tail.getUint16(end+4,true) || tail.getUint16(end+6,true) || tail.getUint16(end+8,true)!==count) throw Error('ARCHIVE_VOLUMES');
+  if (count===65535 || offset===0xffffffff || size===0xffffffff) throw Error('ARCHIVE_VARIANT');
+  if (count>MAX_ARCHIVE_ENTRIES) throw Error('ARCHIVE_ENTRIES');
+  if (offset+size>file.size-tail.byteLength+end) throw Error('ARCHIVE_ENTRY');
+  const central = new DataView(await file.slice(offset,offset+size).arrayBuffer());
+  let cursor = 0, total = 0;
+  const entries = [];
+  for (let i=0;i<count;i++) {
+    if (cursor+46>size || central.getUint32(cursor,true)!==0x02014b50) throw Error('ARCHIVE_ENTRY');
+    const u16 = n=>central.getUint16(cursor+n,true);
+    const u32 = n=>central.getUint32(cursor+n,true);
+    const nameSize = u16(28), flags = u16(8), method = u16(10);
+    const next = cursor+46+nameSize+u16(30)+u16(32);
+    if (next>size) throw Error('ARCHIVE_ENTRY');
+    const name = new TextDecoder().decode(new Uint8Array(central.buffer,cursor+46,nameSize));
+    const unpacked = u32(24), packed = u32(20), local = u32(42);
+    if (u16(34)) throw Error('ARCHIVE_VOLUMES');
+    if ((total+=unpacked)>limit) throw Error('ARCHIVE_SIZE');
+    if (local+30>offset) throw Error('ARCHIVE_ENTRY');
+    entries.push({name,size:unpacked,packed,local,offset,method,crc:u32(16),directory:name.endsWith('/'),encrypted:!!(flags&1),blocked:!!(flags&1)||![0,8].includes(method)});
+    cursor = next;
+  }
+  return entries;
+}
+const zipCrcTable = Uint32Array.from({length:256},(_,index)=>{
+  for (let i=0;i<8;i++) index = index&1 ? (index>>>1)^0xedb88320 : index>>>1;
+  return index;
+});
+async function extractZip(file,entry) {
+  if (entry.blocked) throw Error(entry.encrypted?'ARCHIVE_ZIP_PASSWORD':'ARCHIVE_VARIANT');
+  const header = new DataView(await file.slice(entry.local,entry.local+30).arrayBuffer());
+  if (header.getUint32(0,true)!==0x04034b50 || header.getUint16(8,true)!==entry.method || header.getUint16(6,true)&1) throw Error('ARCHIVE_ENTRY');
+  const start = entry.local+30+header.getUint16(26,true)+header.getUint16(28,true);
+  if (start+entry.packed>entry.offset) throw Error('ARCHIVE_ENTRY');
+  let blob = file.slice(start,start+entry.packed);
+  if (entry.method===8) blob = await readBounded(blob.stream().pipeThrough(new DecompressionStream('deflate-raw')),entry.size);
+  if (blob.size!==entry.size) throw Error('ARCHIVE_ENTRY');
+  let crc = 0xffffffff;
+  for await (const chunk of blob.stream()) for (const byte of chunk) crc = (crc>>>8)^zipCrcTable[(crc^byte)&255];
+  if (((crc^0xffffffff)>>>0)!==entry.crc) throw Error('ARCHIVE_ENTRY');
+  return blob;
+}
+async function tarEntries(blob,limit) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const decoder = new TextDecoder();
+  const field = (start,length)=>decoder.decode(bytes.subarray(start,start+length)).split('\0')[0];
+  const entries = [];
+  let total = 0, cursor = 0;
+  for (;cursor+512<=bytes.length;) {
+    if (bytes.subarray(cursor,cursor+512).every(value=>value===0)) return entries;
+    const sizeText = field(cursor+124,12).trim();
+    const checksum = field(cursor+148,8).trim();
+    if (!/^[0-7]+$/.test(sizeText) || !/^[0-7]+$/.test(checksum)) throw Error('ARCHIVE_VARIANT');
+    let sum = 256;
+    for (let i=0;i<512;i++) if (i<148 || i>=156) sum+=bytes[cursor+i];
+    if (sum!==parseInt(checksum,8)) throw Error('ARCHIVE_ENTRY');
+    const size = parseInt(sizeText,8), start = cursor+512;
+    if ((total+=size)>limit) throw Error('ARCHIVE_SIZE');
+    if (start+size>bytes.length) throw Error('ARCHIVE_ENTRY');
+    const type = bytes[cursor+156];
+    if ([76,75,120,103].includes(type)) throw Error('ARCHIVE_VARIANT');
+    const prefix = field(cursor+257,6)==='ustar' ? field(cursor+345,155) : '';
+    const name = (prefix ? prefix+'/' : '')+field(cursor,100);
+    entries.push({name:name.replace(/^\.\//,''),size,start,directory:type===53,blocked:type!==0&&type!==48&&type!==53});
+    if (entries.length>MAX_ARCHIVE_ENTRIES) throw Error('ARCHIVE_ENTRIES');
+    cursor = start+Math.ceil(size/512)*512;
+  }
+  throw Error('ARCHIVE_ENTRY');
+}
+async function openContainer({file,format,mode,selection,limit}) {
+  let entries, blob = file;
+  if (format==='zip') entries = await zipEntries(file,limit);
+  else if (format==='tar') entries = await tarEntries(file,limit);
+  else {
+    blob = await readBounded(file.stream().pipeThrough(new DecompressionStream('gzip')),limit);
+    if (/\.(?:tar\.gz|tgz)$/i.test(file.name)) entries = await tarEntries(blob,limit);
+    else entries = [{name:file.name.replace(/\.gz$/i,''),size:blob.size,start:0}];
+  }
+  if (mode==='list') return {entries};
+  const entry = entries[selection];
+  if (mode!=='file' || !entry || entry.directory || entry.blocked || !archivePath(entry.name)) throw Error('ARCHIVE_ENTRY');
+  const extracted = format==='zip' ? await extractZip(file,entry) : blob.slice(entry.start,entry.start+entry.size);
+  return {entry,extracted};
+}
 const MAX_ARCHIVE_ENTRIES = 2000;
 
 function listRarEntries(extractor,limit) {
@@ -11619,7 +11747,7 @@ async function openRar({file,password,wasmBinary,limit,mode,selection}) {
 
 self.onmessage = async event => {
   try {
-    const result = await openRar(event.data);
+    const result = await (event.data.format==='rar' ? openRar(event.data) : openContainer(event.data));
     self.postMessage(result,result.bytes?[result.bytes]:[]);
   } catch (error) {
     self.postMessage({error:error.reason || error.message || 'ARCHIVE_ERROR'});
@@ -16965,10 +17093,13 @@ function archivePath(name,directory=false) {
     /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) return null;
   return parts.join('/')+(directory?'/':'');
 }
-let archiveFile, archiveTask, archiveZip;
+let archiveFile, archiveTask, archiveZip, currentArchiveFormat;
+const archiveParents = [];
 const archiveMessages = {
   ARCHIVE_SIZE:'Архив или его содержимое превышает 200 МБ.',
-  ARCHIVE_VOLUMES:'Поддерживаются RAR-архивы из одного файла.',
+  ARCHIVE_VARIANT:'Эта разновидность архива или метод сжатия не поддерживается.',
+  ARCHIVE_ZIP_PASSWORD:'Защищённый ZIP можно просмотреть списком. Открытие его зашифрованных файлов пока недоступно.',
+  ARCHIVE_VOLUMES:'Поддерживаются архивы из одного файла.',
   ARCHIVE_ENTRIES:'В архиве больше 2000 записей.',
   ARCHIVE_ENTRY:'Не удалось извлечь файл из архива.',
   ARCHIVE_EMPTY:'В архиве нет файлов для ZIP.',
@@ -16987,6 +17118,9 @@ function archiveControls(busy) {
   $('archive-list').disabled = $('archive-zip').disabled = busy || !archiveFile;
   $('archive-cancel').hidden = !busy;
   $('archive-password').disabled = busy;
+  $('archive-password-label').hidden = $('archive-zip').hidden = currentArchiveFormat!=='rar';
+  $('archive-back').hidden = archiveParents.length===0;
+  $('archive-back').disabled = busy;
   for (const button of $('archive-entries').querySelectorAll('button')) button.disabled = busy;
 }
 function endArchiveTask() {
@@ -17001,10 +17135,18 @@ function endArchiveTask() {
 function safeArchiveBasename(name) {
   const basename = archivePath(name)?.split('/').at(-1);
   if (!basename) return null;
-  const kind = kindByExtension.get(extensionOf(basename));
-  return basename.length<=255 && kind && kind!=='archive' ? basename : null;
+  return basename;
 }
-function loadArchive(file) {
+function loadArchive(file,format,nested=false,back=false) {
+  if (nested && archiveFile) {
+    const retained = archiveParents.reduce((size,parent)=>size+parent.file.size,archiveFile.size);
+    if (archiveParents.length>=4 || retained+file.size>MAX_FILE_BYTES) {
+      archiveStatus('Вложенный архив превышает лимит глубины или общий лимит 200 МБ.');
+      return;
+    }
+    archiveParents.push({file:archiveFile,format:currentArchiveFormat});
+  } else if (!back) archiveParents.length = 0;
+  currentArchiveFormat = format;
   endArchiveTask();
   archiveFile = file;
   archiveZip = null;
@@ -17012,7 +17154,7 @@ function loadArchive(file) {
   $('archive-password').value = '';
   $('archive-entries').replaceChildren();
   archiveControls(false);
-  archiveStatus(file.name+' · '+(file.size/1_000_000).toFixed(2)+' МБ. Введи пароль, чтобы открыть защищённый архив или собрать ZIP.');
+  archiveStatus(file.name+' · '+(file.size/1_000_000).toFixed(2)+' МБ.'+(format==='rar'?' Введи пароль для защищённого RAR.':''));
 }
 function showArchiveEntries(entries) {
   const frequency = new Map();
@@ -17032,7 +17174,7 @@ function showArchiveEntries(entries) {
     label.append(name,document.createElement('br'),info);
     row.append(label);
 
-    if (entry.size>0 && safeArchiveBasename(entry.name) && frequency.get(entry.name)===1) {
+    if (!entry.blocked && safeArchiveBasename(entry.name) && frequency.get(entry.name)===1) {
       const open = document.createElement('button');
       open.type = 'button';
       open.textContent = 'Открыть';
@@ -17040,6 +17182,8 @@ function showArchiveEntries(entries) {
       open.onclick = () => runArchiveTask('file',index);
       row.append(open);
       openable++;
+    } else if (entry.blocked) {
+      info.textContent += ' · только список';
     }
     rows.append(row);
   });
@@ -17059,7 +17203,7 @@ function runArchiveTask(mode,selection) {
   let worker;
   try {
     worker = new Worker(url);
-    const wasm = atob($('rar-wasm').textContent);
+    const wasm = currentArchiveFormat==='rar' ? atob($('rar-wasm').textContent) : '';
     const wasmBinary = Uint8Array.from(wasm,character=>character.charCodeAt(0)).buffer;
     const job = {worker,url,timer:0};
     archiveTask = job;
@@ -17074,7 +17218,7 @@ function runArchiveTask(mode,selection) {
       endArchiveTask();
       const result = event.data;
       if (result.error) {
-        archiveStatus(archiveMessages[result.error] || 'Архив не открылся. Проверь пароль и формат RAR.');
+        archiveStatus(archiveMessages[result.error] || 'Архив не открылся. Проверь формат и пароль, если он задан.');
       } else if (result.entries) {
         showArchiveEntries(result.entries);
       } else if (result.zip instanceof Blob) {
@@ -17084,27 +17228,28 @@ function runArchiveTask(mode,selection) {
         archiveStatus('ZIP без пароля готов · '+(archiveZip.size/1_000_000).toFixed(2)+' МБ.');
       } else {
         const name = safeArchiveBasename(result.entry.name);
-        if (!name || result.bytes.byteLength>MAX_FILE_BYTES) {
+        const payload = result.extracted || result.bytes;
+        if (!name || !payload || (payload.size ?? payload.byteLength)>MAX_FILE_BYTES) {
           archiveStatus('Этот файл нельзя открыть.');
           return;
         }
         archiveStatus('Файл извлечён.');
-        await dispatchFile(new File([result.bytes],name),['image','video','audio','text']);
+        await dispatchFile(new File([payload],name),undefined,true);
       }
     };
     worker.onerror = () => {
       if (archiveTask!==job) return;
       endArchiveTask();
-      archiveStatus('Браузер не смог запустить распаковку RAR.');
+      archiveStatus('Браузер не смог запустить распаковку архива.');
     };
-    worker.postMessage({file:archiveFile,password:$('archive-password').value,wasmBinary,limit:MAX_FILE_BYTES,mode,selection},[wasmBinary]);
+    worker.postMessage({file:archiveFile,format:currentArchiveFormat,password:$('archive-password').value,wasmBinary,limit:MAX_FILE_BYTES,mode,selection},[wasmBinary]);
   } catch {
     if (archiveTask) endArchiveTask();
     else {
       worker?.terminate();
       URL.revokeObjectURL(url);
     }
-    archiveStatus('В этом браузере недоступна распаковка RAR.');
+    archiveStatus('В этом браузере недоступна распаковка архива.');
   }
 }
 $('archive-form').onsubmit = event => {
@@ -17119,6 +17264,13 @@ $('archive-cancel').onclick = () => {
   endArchiveTask();
   archiveStatus('Распаковка отменена.');
 };
+
+$('archive-back').onclick = () => {
+  const parent = archiveParents.pop();
+  if (parent) loadArchive(parent.file,parent.format,false,true);
+};
+
+archiveControls(false);
 const MAX_FILE_BYTES = 200_000_000;
 const TEXT_PREVIEW_BYTES = 96_000;
 const extensionOf = name => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || '';
@@ -17127,7 +17279,7 @@ const fileKinds = {
   video: ['mp4','m4v','mov','webm','mkv','avi','ogv','mpg','mpeg'],
   audio: ['wav','mp3','ogg','opus','flac','m4a','aac','aiff','aif','mka'],
   text: ['txt','csv','log','json','md'],
-  archive: ['rar']
+  archive: ['rar','zip','tar','gz','tgz','docx','xlsx','pptx','odt','ods','odp','epub','apk','jar']
 };
 const kindByExtension = new Map(Object.entries(fileKinds).flatMap(([kind,extensions])=>extensions.map(extension=>[extension,kind])));
 const sharedContainers = new Set(['mp4','m4v','mov','m4a','webm','mkv','mka','ogg','ogv','opus']);
@@ -17176,6 +17328,16 @@ function matchesFileSignature(ext,bytes) {
     default: return false;
   }
 }
+function archiveFormat(ext) {
+  if (ext==='rar' || ext==='tar') return ext;
+  return ['gz','tgz'].includes(ext)?'gzip':'zip';
+}
+function matchesArchiveSignature(format,bytes) {
+  if (format==='rar') return matchesFileSignature('rar',bytes);
+  if (format==='tar') return asciiAt(bytes,'ustar',257) || (bytes.length>=512 && bytes.slice(0,512).every(value=>value===0));
+  if (format==='gzip') return hasBytes(bytes,[31,139,8]);
+  return hasBytes(bytes,[80,75,3,4]) || hasBytes(bytes,[80,75,5,6]);
+}
 function fileNotice(message) {
   $('file-status').hidden = !message;
   $('file-status').textContent = message;
@@ -17199,7 +17361,12 @@ async function inspectFile(file,allowedKinds) {
   const ext = extensionOf(file.name);
   let kind = kindByExtension.get(ext);
   if (!kind && !ext && file.type==='text/plain') kind = 'text';
-  if (!kind) throw Error('Формат файла запрещён или не поддерживается.');
+  if (!kind) {
+    if (allowedKinds) throw Error('Формат файла запрещён или не поддерживается.');
+    const bytes = new Uint8Array(await file.slice(0,512).arrayBuffer());
+    const format = ['rar','zip','gzip'].find(type=>matchesArchiveSignature(type,bytes)) || (asciiAt(bytes,'ustar',257)?'tar':null);
+    return format ? {kind:'archive',format} : {kind:'preview'};
+  }
 
   if (sharedContainers.has(ext)) {
     if (file.type.startsWith('audio/') || (allowedKinds?.length===1 && allowedKinds[0]==='audio')) kind = 'audio';
@@ -17210,10 +17377,11 @@ async function inspectFile(file,allowedKinds) {
   const readSize = kind==='text' ? TEXT_PREVIEW_BYTES : 4096;
   const bytes = new Uint8Array(await file.slice(0,readSize).arrayBuffer());
   if (kind==='text') return {kind,value:typedText(bytes,file.size>bytes.length),truncated:file.size>bytes.length};
+  if (kind==='archive' && matchesArchiveSignature(archiveFormat(ext),bytes)) return {kind,format:archiveFormat(ext)};
   if (!matchesFileSignature(ext,bytes)) throw Error('Содержимое файла не совпадает с его форматом.');
   return {kind};
 }
-async function dispatchFile(file,allowedKinds) {
+async function dispatchFile(file,allowedKinds,nested=false) {
   const job = ++fileSelection;
   fileNotice('');
   try {
@@ -17235,12 +17403,18 @@ async function dispatchFile(file,allowedKinds) {
         break;
       case 'archive':
         tab('archive');
-        loadArchive(file);
+        loadArchive(file,result.format,nested);
+        break;
+      case 'preview':
+        openFilePreview(file);
         break;
     }
     return job===fileSelection;
   } catch (error) {
-    if (job===fileSelection) fileNotice(error.message || 'Не удалось прочитать файл.');
+    if (job===fileSelection) {
+      if (nested && file.size<=MAX_FILE_BYTES) openFilePreview(file);
+      else fileNotice(error.message || 'Не удалось прочитать файл.');
+    }
     return false;
   }
 }
@@ -17281,6 +17455,68 @@ document.addEventListener('paste',event=>{
     }
   }
 });
+const previewPageSize = 4096;
+let previewFile, previewJob = 0;
+function previewHex(bytes,offset) {
+  const lines = [];
+  for (let i=0;i<bytes.length;i+=16) {
+    const row = [...bytes.subarray(i,i+16)];
+    const hex = row.map(byte=>byte.toString(16).padStart(2,'0')).join(' ').padEnd(47);
+    const ascii = row.map(byte=>byte>=32 && byte<127 ? String.fromCharCode(byte) : '.').join('');
+    lines.push((offset+i).toString(16).padStart(8,'0')+'  '+hex+'  '+ascii);
+  }
+  return lines.join('\n');
+}
+async function renderFilePreview() {
+  if (!previewFile) return;
+  const job = ++previewJob;
+  const file = previewFile;
+  const offset = Math.max(0,Math.min(file.size,Math.trunc($('file-preview-offset').valueAsNumber || 0)));
+  $('file-preview-offset').value = offset;
+  const bytes = new Uint8Array(await file.slice(offset,offset+previewPageSize).arrayBuffer());
+  if (job!==previewJob) return;
+  const mode = $('file-preview-mode').value;
+  const text = new TextDecoder().decode(bytes);
+  const value = mode==='hex' ? previewHex(bytes,offset) : mode==='strings' ?
+    (text.match(/[\p{L}\p{N}\p{P}\p{S} ]{4,}/gu)||[]).join('\n') : text;
+  $('file-preview-value').textContent = value || (bytes.length ? 'Читаемые строки не найдены.' : 'Пустой блок.');
+  $('file-preview-next').disabled = offset+bytes.length>=file.size;
+  $('file-preview-send').disabled = !value;
+  $('file-preview-send').onclick = () => nextInput(value);
+  $('file-preview-info').textContent = file.name+' · '+file.size.toLocaleString('ru')+' Б · байты '+offset+'–'+(offset+bytes.length)+' (конец блока исключён)';
+}
+async function openFilePreview(file) {
+  previewFile = file;
+  const job = ++previewJob;
+  tab('file');
+  $('file-preview-controls').hidden = false;
+  $('file-preview-offset').value = 0;
+  $('file-preview-offset').max = file.size;
+  $('file-preview-value').textContent = '';
+  $('file-preview-info').textContent = file.name;
+  const sample = new Uint8Array(await file.slice(0,512).arrayBuffer());
+  if (job!==previewJob) return;
+  try {
+    typedText(sample,file.size>sample.length);
+    $('file-preview-mode').value = 'text';
+  } catch {
+    $('file-preview-mode').value = 'hex';
+  }
+  await renderFilePreview();
+}
+$('file-preview-input').onchange = event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  fileNotice(file.size>MAX_FILE_BYTES ? 'Файл больше 200 МБ.' : '');
+  if (file.size<=MAX_FILE_BYTES) openFilePreview(file);
+};
+$('file-preview-mode').onchange = renderFilePreview;
+$('file-preview-offset').onchange = renderFilePreview;
+$('file-preview-next').onclick = () => {
+  $('file-preview-offset').value = ($('file-preview-offset').valueAsNumber||0)+previewPageSize;
+  renderFilePreview();
+};
 
 </script>
 </html>

@@ -191,6 +191,11 @@
   </div>
   <pre id="file-preview-value"></pre>
 </section>
+<details id="file-scan-panel">
+  <summary>Фоновая проверка файлов<span id="file-scan-pending"></span></summary>
+  <p class="sub">Локально проверяются тестовая сигнатура EICAR и признаки исполняемых файлов. Для проверки архивного файла после распаковки открой его из списка.</p>
+  <ul id="file-scan-results" class="entry-list sub" aria-live="polite"></ul>
+</details>
 <p class="sub file-limit">До 200 МБ на файл. Файлы, записи и пароли обрабатываются на устройстве.</p>
 </main>
 
@@ -15399,6 +15404,49 @@ YwAAAIw9AABpPgAASD4AAIw9AABQPgAAeD4AAAAAAAC0PgAAwgAAAOsAAADsAAAAU3QxMWxvZ2lj
 X2Vycm9yAIw9AACkPgAASD4AAAAAAADoPgAAwgAAAO0AAADsAAAAU3QxMmxlbmd0aF9lcnJvcgAA
 AACMPQAA1D4AALQ+AABTdDl0eXBlX2luZm8AAAAAZD0AAPQ+AEGM/gALDf//////AQAAkFVSANE=
 </script>
+<script type="text/plain" id="file-scan-source">
+const chunkSize = 512 * 1024;
+const testMarker = atob('WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=');
+const executableExt = /\.(?:exe|dll|com|scr|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|sh|apk|appimage|jar|lnk)$/i;
+const activeContentExt = /\.(?:html?|svg|svgz|mhtml|docm|xlsm|pptm)$/i;
+
+function fileIndicators(name,header) {
+  const notes = [];
+  const view = new DataView(header.buffer,header.byteOffset,header.byteLength);
+  if (header.length>=64 && header[0]===77 && header[1]===90) {
+    const offset = view.getUint32(60,true);
+    if (offset+4<=header.length && view.getUint32(offset,false)===0x50450000) notes.push('Исполняемый файл Windows (PE)');
+  }
+  if (header.length>=4 && view.getUint32(0,false)===0x7f454c46) notes.push('Исполняемый формат ELF');
+  if (header.length>=4 && [0xfeedface,0xfeedfacf,0xcefaedfe,0xcffaedfe].includes(view.getUint32(0,false))) {
+    notes.push('Исполняемый формат Mach-O');
+  }
+  if (header[0]===35 && header[1]===33) notes.push('Скрипт с указанием интерпретатора');
+  if (executableExt.test(name)) notes.push('Расширение исполняемого файла или скрипта');
+  if (activeContentExt.test(name)) notes.push('Формат может содержать активный код');
+  return notes;
+}
+
+self.onmessage = async ({data:{id,file}}) => {
+  try {
+    const decoder = new TextDecoder('windows-1252');
+    const header = new Uint8Array(await file.slice(0,65536).arrayBuffer());
+    const notes = fileIndicators(file.name,header);
+    let tail = '';
+    for (let offset=0;offset<file.size;offset+=chunkSize) {
+      const piece = tail+decoder.decode(await file.slice(offset,offset+chunkSize).arrayBuffer());
+      if (piece.includes(testMarker)) {
+        self.postMessage({id,test:true,notes});
+        return;
+      }
+      tail = piece.slice(1-testMarker.length);
+    }
+    self.postMessage({id,notes});
+  } catch {
+    self.postMessage({id,failed:true});
+  }
+};
+</script>
 <script>
 const $ = id => document.getElementById(id);
 function downloadBlob(blob,filename) {
@@ -17383,6 +17431,7 @@ async function inspectFile(file,allowedKinds) {
 }
 async function dispatchFile(file,allowedKinds,nested=false) {
   const job = ++fileSelection;
+  queueFileScan(file);
   fileNotice('');
   try {
     const result = await inspectFile(file,allowedKinds);
@@ -17486,6 +17535,7 @@ async function renderFilePreview() {
   $('file-preview-info').textContent = file.name+' · '+file.size.toLocaleString('ru')+' Б · байты '+offset+'–'+(offset+bytes.length)+' (конец блока исключён)';
 }
 async function openFilePreview(file) {
+  queueFileScan(file);
   previewFile = file;
   const job = ++previewJob;
   tab('file');
@@ -17517,6 +17567,66 @@ $('file-preview-next').onclick = () => {
   $('file-preview-offset').value = ($('file-preview-offset').valueAsNumber||0)+previewPageSize;
   renderFilePreview();
 };
+let fileScanWorker;
+let scanNumber = 0;
+const scannedFiles = new WeakSet();
+const pendingScans = new Map();
+const scanList = $('file-scan-results');
+
+function updateScanSummary() {
+  $('file-scan-pending').textContent = pendingScans.size ? ' · проверяется: '+pendingScans.size : '';
+}
+function finishScan(id,result) {
+  const row = pendingScans.get(id);
+  if (!row) return;
+  pendingScans.delete(id);
+  row.classList.toggle('file-status',!!result.test || !!result.notes?.length);
+  const status = result.failed ? 'Проверка не завершилась.' :
+    result.test ? 'Обнаружена тестовая сигнатура EICAR.' :
+    result.notes.length ? result.notes.join(' · ') : 'Совпадений с проверяемыми признаками нет.';
+  row.lastElementChild.textContent = status;
+  row.dataset.finished = 'true';
+  const finished = scanList.querySelectorAll('[data-finished]');
+  if (finished.length>12) finished[finished.length-1].remove();
+  if (result.test || result.notes?.length) $('file-scan-panel').open = true;
+  updateScanSummary();
+}
+function createFileScanWorker() {
+  const script = $('file-scan-source').textContent;
+  const url = URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
+  try {
+    const worker = new Worker(url);
+    worker.onmessage = ({data})=>finishScan(data.id,data);
+    worker.onerror = ()=>{
+      worker.terminate();
+      fileScanWorker = null;
+      for (const id of pendingScans.keys()) finishScan(id,{failed:true});
+    };
+    return worker;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function queueFileScan(file) {
+  if (!file.size || file.size>MAX_FILE_BYTES || scannedFiles.has(file)) return;
+  scannedFiles.add(file);
+  const row = document.createElement('li');
+  const name = document.createElement('bdi');
+  name.textContent = file.name;
+  const status = document.createElement('span');
+  status.textContent = 'Проверяю…';
+  row.append(name,document.createTextNode(' · '),status);
+  scanList.prepend(row);
+  const id = ++scanNumber;
+  pendingScans.set(id,row);
+  updateScanSummary();
+  try {
+    fileScanWorker ||= createFileScanWorker();
+    fileScanWorker.postMessage({id,file});
+  } catch {
+    finishScan(id,{failed:true});
+  }
+}
 
 </script>
 </html>

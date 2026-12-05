@@ -51,12 +51,19 @@
     <button type="button" id="reverse-video" aria-pressed="false">Видео задом наперёд</button>
     <button type="button" id="record-reverse-video" aria-pressed="false">Записать обратное видео</button>
   </form>
-  <div class="row media-controls">
-    <button type="button" id="video-morse">Распознать Морзе по звуку</button>
-    <button type="button" id="video-morse-send" hidden>Проверить код в тексте</button>
-  </div>
-  <p id="video-morse-status" class="sub" role="status" hidden></p>
-  <pre id="video-morse-result" hidden></pre>
+<details>
+<summary>Морзе из звука в текст</summary>
+<div class="row media-controls">
+<label>От, с <input id="video-morse-start" class="compact-input" type="number" min="0" step=".1" value="0"></label>
+<label>Тон, Гц <input id="video-morse-frequency" class="compact-input" type="number" min="120" max="3000" placeholder="Авто"></label>
+<label>Точка, мс <input id="video-morse-dot" class="compact-input" type="number" min="20" max="3000" placeholder="Авто"></label>
+<label>Порог <input id="video-morse-threshold" type="range" min="8" max="85" value="34"></label>
+<button type="button" id="video-morse">Получить точки и тире</button>
+</div>
+<p id="video-morse-status" class="sub" role="status" hidden></p>
+<textarea id="video-morse-result" aria-label="Морзе текстом" hidden spellcheck="false"></textarea>
+<div id="video-morse-actions" class="row" hidden><button type="button" id="video-morse-send">Расшифровать буквы</button></div>
+</details>
   <p id="video-playback" class="sub" role="status" hidden></p>
   <div id="video-reverse-timeline" class="media-timeline" hidden>
     <label class="sub" for="video-reverse-position">Время в оригинале</label>
@@ -126,6 +133,19 @@
 <p id="audio-decoded"></p><div class="row" id="audio-send"></div>
 <canvas id="spectrum" hidden aria-label="Спектрограмма. Время по горизонтали, частота по вертикали"></canvas>
 <div id="audio-tools" hidden>
+<details>
+<summary>Морзе из звука в текст</summary>
+<div class="row media-controls">
+
+<label>Тон, Гц <input id="audio-morse-frequency" class="compact-input" type="number" min="120" max="3000" placeholder="Авто"></label>
+<label>Точка, мс <input id="audio-morse-dot" class="compact-input" type="number" min="20" max="3000" placeholder="Авто"></label>
+<label>Порог <input id="audio-morse-threshold" type="range" min="8" max="85" value="34"></label>
+<button type="button" id="audio-morse">Получить точки и тире</button>
+</div>
+<p id="audio-morse-status" class="sub" role="status" hidden></p>
+<textarea id="audio-morse-result" aria-label="Морзе текстом" hidden spellcheck="false"></textarea>
+<div id="audio-morse-actions" class="row" hidden><button type="button" id="audio-morse-send">Расшифровать буквы</button></div>
+</details>
   <div class="row audio-measure">
     <span class="sub" id="spectrum-point" aria-live="polite">Нажми на спектрограмму, чтобы узнать время и частоту.</span>
     <button type="button" id="spectrum-start" hidden>Начать отсюда</button>
@@ -15876,7 +15896,7 @@ function closeVisualSource() {
   $('video-tools').hidden = true;
   videoFile = videoAudio = videoReverseTrack = null;
   $('video-morse').disabled = false;
-  $('video-morse-status').hidden = $('video-morse-result').hidden = $('video-morse-send').hidden = true;
+  $('video-morse-status').hidden = $('video-morse-result').hidden = $('video-morse-actions').hidden = true;
   videoDurationHint = 0;
   if (videoUrl) {
     const oldUrl = videoUrl;
@@ -16171,59 +16191,6 @@ function getVideoAudio(duration) {
   }
   return videoAudio;
 }
-function detectVideoMorse(buffer,channel) {
-  const sample = signalReader(buffer,channel);
-  const stride = Math.max(1,Math.floor(buffer.sampleRate/6000));
-  const count = Math.max(1,Math.round(buffer.sampleRate*.01/stride));
-  const levels = [];
-  for (let start=0;start+count*stride<=buffer.length;start+=count*stride) {
-    let energy = 0;
-    for (let i=0;i<count;i++) {
-      const value = sample(start+i*stride);
-      energy += value*value;
-    }
-    levels.push(Math.sqrt(energy/count));
-  }
-  return morseFromLevels(levels);
-}
-$('video-morse').onclick = async () => {
-  if (!videoFile) return;
-  const generation = visualGeneration;
-  const status = $('video-morse-status');
-  const result = $('video-morse-result');
-  const send = $('video-morse-send');
-  $('video-morse').disabled = true;
-  status.hidden = false;
-  result.hidden = send.hidden = true;
-  status.textContent = 'Ищу короткие и длинные сигналы в звуке видео…';
-  try {
-    const audio = await getVideoAudio(getVideoDuration());
-    if (generation!==visualGeneration) return;
-    const channels = audio.numberOfChannels>1 ? ['mix','left','right','difference'] : ['left'];
-    let code = '';
-    for (const channel of channels) {
-      code = detectVideoMorse(audio,channel);
-      if (code) break;
-    }
-    if (!code) {
-      status.textContent = 'Уверенных совпадений с Морзе нет. Сигналы лучше различимы на тихом фоне.';
-      return;
-    }
-    status.textContent = 'Возможное сообщение Морзе';
-    result.textContent = [
-      code,
-      'Латиница · '+morse(code,en,morseCodes),
-      'Кириллица · '+morse(code,ru32,morseRu)
-    ].join('\n');
-    result.hidden = send.hidden = false;
-    send.onclick = () => nextInput(code);
-  } catch (error) {
-    if (generation===visualGeneration) status.textContent = error.name==='Error' ? error.message :
-      'Браузер не смог прочитать звук видео. Попробуй MP4 или WebM со звуковой дорожкой.';
-  } finally {
-    if (generation===visualGeneration) $('video-morse').disabled = false;
-  }
-};
 let audioContext, audioBuffer, audioUrl, reversedAudio, reverseSource, reverseAudioJob = 0;
 let audioGeneration = 0, spectrumGeneration = 0;
 let spectrumPlot, spectrumSelection;
@@ -16273,6 +16240,8 @@ async function loadAudio(file) {
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = null;
   audioBuffer = null;
+  $('audio-morse').disabled = false;
+  $('audio-morse-status').hidden = $('audio-morse-result').hidden = $('audio-morse-actions').hidden = true;
   $('player').hidden = $('spectrum').hidden = true;
   $('audio-tools').hidden = true;
   spectrumPlot = null;
@@ -16652,6 +16621,177 @@ $('audio-reverse-position').oninput = event => {
 $('player').onplay=stopReverse;
 $('spectrogram').onclick=drawSpectrum;
 for (const field of ['audio-channel','fft','freq','gain','start','end']) $(field).onchange=drawSpectrum;
+function classifyMorseEnvelope(levels,dotMs,sensitivity) {
+  if (!levels.length) return null;
+  levels = levels.map((_,i)=>{
+    const neighbors = levels.slice(Math.max(0,i-2),i+3).sort((a,b)=>a-b);
+    return neighbors[Math.floor(neighbors.length/2)];
+  });
+  const sorted = [...levels].sort((a,b)=>a-b);
+  const floor = sorted[Math.floor(sorted.length*.15)];
+  const peak = sorted[Math.floor((sorted.length-1)*.98)];
+  if (peak<.00002 || peak-floor<Math.max(.00001,peak*.10)) return null;
+  const threshold = floor+(peak-floor)*sensitivity;
+  const runs = [];
+  levels.forEach(level=>{
+    const on = level>threshold;
+    const last = runs.at(-1);
+    if (last?.on===on) last.length++;
+    else runs.push({on,length:1});
+  });
+  for (let i=1;i<runs.length-1;) {
+    if (runs[i].length===1) {
+      runs[i-1].length+=1+runs[i+1].length;
+      runs.splice(i,2);
+    } else i++;
+  }
+  if (!runs[0]?.on) runs.shift();
+  if (!runs.at(-1)?.on) runs.pop();
+  const pulses = runs.filter(run=>run.on);
+  if (!pulses.length || (!dotMs && pulses.length<2)) return null;
+  const candidates = dotMs ? [dotMs/10] : Array.from({length:48},(_,i)=>2+i*.5);
+  let best = null;
+  for (const unit of candidates) {
+    let error = 0;
+    const cleaned = runs.map(run=>({...run}));
+    for (let i=1;i<cleaned.length-1;) {
+      if (cleaned[i].length<unit*.45) {
+        cleaned[i-1].length+=cleaned[i].length+cleaned[i+1].length;
+        cleaned.splice(i,2);
+      } else i++;
+    }
+    if (cleaned.length>2 && cleaned[0].length<unit*.45) cleaned.splice(0,2);
+    if (cleaned.length>2 && cleaned.at(-1).length<unit*.45) cleaned.splice(-2);
+    if (!dotMs && cleaned.length<3) continue;
+    const code = cleaned.map(({on,length})=>{
+      const ratio = length/unit;
+      if (on) {
+        const dash = ratio>=2;
+        error+=Math.min(2,Math.abs(ratio-(dash?3:1)));
+        return dash?'-':'.';
+      }
+      if (ratio>=5) return ' / ';
+      error+=.6*Math.min(2,Math.abs(ratio-(ratio>=2?3:1)));
+      return ratio>=2?' ':'';
+    }).join('');
+    const unknown = Math.min(...[[en,morseCodes],[ru32,morseRu]].map(([alphabet,codes])=>
+      (morse(code,alphabet,codes).match(/�/g)||[]).length));
+    const timing = (error+.22*(runs.length-cleaned.length))/cleaned.length;
+    const score = timing + .2*unknown/Math.max(1,code.split(/\s+/).length);
+    if (!best || score<best.score) best = {code,score,timing,dot:Math.round(unit*10)};
+  }
+  return best;
+}
+
+function analyzeMorseSignal(buffer,start,end,frequency,dot,sensitivity) {
+  const rate = buffer.sampleRate;
+  const stride = Math.max(1,Math.floor(rate/8000));
+  const effectiveRate = rate/stride;
+  const size = 256;
+  const hop = Math.round(rate*.01);
+  const window = Float32Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/(size-1)));
+  const real = new Float64Array(size);
+  const imag = new Float64Array(size);
+  const bins = [];
+  for (let bin=2;bin<size/2-1;bin++) {
+    const hz = bin*effectiveRate/size;
+    if (hz>=120 && hz<=3000) bins.push(bin);
+  }
+  const channels = buffer.numberOfChannels>1 ? ['mix','left','right','difference'] : ['left'];
+  let best = null;
+  for (const channel of channels) {
+    const sample = signalReader(buffer,channel);
+    const envelopes = bins.map(()=>[]);
+    const votes = new Float64Array(bins.length);
+    for (let at=start;at<end;at+=hop) {
+      for (let i=0;i<size;i++) {
+        const index = at+(i-size/2)*stride;
+        real[i] = index>=start && index<end ? sample(index)*window[i] : 0;
+      }
+      imag.fill(0);
+      fft(real,imag);
+      for (let i=0;i<bins.length;i++) {
+        const bin = bins[i];
+        const amplitude = Math.hypot(real[bin],imag[bin])/size;
+        envelopes[i].push(amplitude);
+        if (amplitude>Math.hypot(real[bin-1],imag[bin-1])/size &&
+            amplitude>=Math.hypot(real[bin+1],imag[bin+1])/size) votes[i]+=amplitude*amplitude;
+      }
+    }
+    const indices = bins.map((_,i)=>i);
+    if (frequency) indices.sort((a,b)=>Math.abs(bins[a]*effectiveRate/size-frequency)-Math.abs(bins[b]*effectiveRate/size-frequency));
+    else indices.sort((a,b)=>votes[b]-votes[a]);
+    const selected = [];
+    for (const i of indices) {
+      if (!frequency && votes[i]<votes[indices[0]]*.008) break;
+      if (selected.some(bin=>Math.abs(bin-bins[i])<=1)) continue;
+      selected.push(bins[i]);
+      const result = classifyMorseEnvelope(envelopes[i],dot,sensitivity);
+      if (result && (dot || result.timing<.83)) {
+        const score = result.score + (frequency ? 0 : .16*selected.length);
+        if (!best || score<best.rank) best = {...result,rank:score,frequency:frequency || Math.round(bins[i]*effectiveRate/size)};
+      }
+      if (selected.length>=(frequency?1:6)) break;
+    }
+    if (best?.timing<.22) break;
+  }
+  return best;
+}
+
+async function transcribeMorse(kind,getAudio,isCurrent,getInterval) {
+  const control = id=>$(kind+'-morse'+id);
+  if (!['-frequency','-dot'].every(id=>control(id).reportValidity())) return;
+  const status = control('-status');
+  const result = control('-result');
+  const actions = control('-actions');
+  const frequency = control('-frequency').valueAsNumber || 0;
+  const dot = control('-dot').valueAsNumber || 0;
+  const sensitivity = Number(control('-threshold').value)/100;
+  control('').disabled = true;
+  status.hidden = false;
+  result.hidden = actions.hidden = true;
+  status.textContent = 'Ищу тон и измеряю длительность сигналов…';
+  try {
+    const audio = await getAudio();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    if (!isCurrent()) return;
+    const {start,end} = getInterval(audio);
+    if (end<=start) {
+      status.textContent = 'Выбери интервал внутри записи.';
+      return;
+    }
+    const limit = Math.min(end,start+audio.sampleRate*120);
+    const found = analyzeMorseSignal(audio,start,limit,frequency,dot,sensitivity);
+    if (!found) {
+      status.textContent = 'Последовательность сигналов не выделилась. Попробуй указать частоту тона, длительность точки или изменить порог.';
+      return;
+    }
+    status.textContent = 'Тон ≈ '+found.frequency+' Гц · точка ≈ '+found.dot+' мс'+
+      (limit<end?' · проверены первые 120 с выбранного участка':'')+
+      (found.timing>.4?' · возможны ошибки':'');
+    result.value = found.code;
+    result.hidden = actions.hidden = false;
+  } catch (error) {
+    if (isCurrent()) status.textContent = error.name==='Error' ? error.message : 'Браузер не смог прочитать звуковую дорожку.';
+  } finally {
+    if (isCurrent()) control('').disabled = false;
+  }
+}
+for (const kind of ['audio','video']) {
+  $(kind+'-morse-send').onclick = () => nextInput($(kind+'-morse-result').value);
+}
+$('audio-morse').onclick = () => {
+  const audio = audioBuffer;
+  if (audio) transcribeMorse('audio',()=>audio,()=>audio===audioBuffer,audioInterval);
+};
+$('video-morse').onclick = () => {
+  if (!videoFile) return;
+  const generation = visualGeneration;
+  transcribeMorse('video',()=>getVideoAudio(getVideoDuration()),()=>generation===visualGeneration,audio=>{
+    const start = Math.max(0,$('video-morse-start').valueAsNumber||0);
+    return {start:Math.floor(start*audio.sampleRate),end:audio.length};
+  });
+};
 const recordingDurations = new WeakMap();
 const recordVideo = $('record-video');
 const recordAudio = $('record-audio');

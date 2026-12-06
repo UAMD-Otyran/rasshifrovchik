@@ -14,6 +14,7 @@
 #image-status,#audio-decoded,#fsk-bits{overflow-wrap:anywhere}#spectrum{cursor:crosshair}.audio-measure{min-height:1.5em}
 .media-timeline{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:4px 12px;align-items:center;margin:10px 0 0}.media-timeline input{grid-column:1/-1;margin:0;width:100%;padding:2px 0;accent-color:var(--accent)}.media-timeline output{font-variant-numeric:tabular-nums;white-space:nowrap}.media-result{margin:14px 0}.media-result video{margin-top:6px}
 .capture-player{display:block;max-width:100%;max-height:65vh;background:#111;border-radius:8px;margin-block:12px}#listen-spectrum{width:100%;height:auto;background:#111;margin-block:12px}#listen-level{width:min(100%,300px)}
+.result-link{color:var(--accent)}
 </style>
 <main id="drop">
 <header>
@@ -15801,6 +15802,23 @@ function update() {
     else merged.set(item.value,[item.name]);
   }
   const cards = document.createDocumentFragment();
+  const videoId = raw.trim();
+  const possibleVideo = /^[A-Za-z0-9_-]{11}$/.test(videoId);
+  if (possibleVideo) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = 'Возможный ID видео YouTube';
+    const body = document.createElement('pre');
+    body.textContent = videoId;
+    const link = document.createElement('a');
+    link.className = 'result-link';
+    link.href = 'https://www.youtube.com/watch?v='+videoId;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Проверить на YouTube';
+    card.append(heading,body,link);
+    cards.append(card);
+  }
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
@@ -15837,8 +15855,9 @@ function update() {
     cards.append(card);
   }
   $('results').replaceChildren(cards);
-  $('status').textContent = !raw.trim() ? 'Результаты появятся здесь.' : merged.size ?
-    'Вариантов: '+merged.size+'. Сверь их с подсказками загадки.' : 'Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.';
+  const count = merged.size+Number(possibleVideo);
+  $('status').textContent = !raw.trim() ? 'Результаты появятся здесь.' : count ?
+    'Вариантов: '+count+'. Сверь их с подсказками загадки.' : 'Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.';
 }
 for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => tab(button.dataset.tab);
 for (const button of document.querySelectorAll('[data-example]')) button.onclick = () => {

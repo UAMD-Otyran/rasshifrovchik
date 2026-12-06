@@ -35,7 +35,12 @@
 <textarea id="input" maxlength="24000" spellcheck="false" placeholder="Например, 01001000 01001001"></textarea>
 <div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
 <div class="row media-controls"><span class="sub">Примеры</span><button data-example="01001000 01001001">Двоичный</button><button data-example="... --- ...">Морзе</button><button data-example="0J/RgNC40LLQtdGC">Base64</button><button data-example="LXFOPVEFRNHR" data-key="LEMON">Виженер</button></div>
-<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
+<details id="pigpen"><summary>Шифр масонов (Pigpen)</summary>
+<p>Нажимай на значки, чтобы ввести шифр. Результат появится среди расшифровок. Используется классическая таблица A–Z.</p>
+<div class="row" id="pigpen-keys"></div>
+<div class="row"><button type="button" data-pigpen-insert="/">Пробел между словами</button><button type="button" data-example="┬ □ └· └· ├· / ∨· ├· ┌· └· ┤">Пример Pigpen</button></div>
+</details>
+<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
 </div>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
@@ -15571,6 +15576,57 @@ function ascii85Bytes(input) {
   }
   return bytes;
 }
+const pigpenGrid = ['┘','┴','└','┤','□','├','┐','┬','┌'];
+const pigpenAngles = ['∨','>','<','∧'];
+const pigpenSymbols = [...pigpenGrid,...pigpenGrid.map(shape=>shape+'·'),
+  ...pigpenAngles,...pigpenAngles.map(shape=>shape+'·')];
+const pigpenLetters = new Map(pigpenSymbols.map((shape,index)=>[shape,'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index]]));
+const pigpenPaths = [
+  [0,2,2,2,2,0], [0,0,0,2,2,2,2,0], [0,0,0,2,2,2],
+  [0,0,2,0,2,2,0,2], [0,0,2,0,2,2,0,2,0,0], [2,0,0,0,0,2,2,2],
+  [0,0,2,0,2,2], [0,2,0,0,2,0,2,2], [0,2,0,0,2,0],
+  [0,0,1,2,2,0], [0,0,2,1,0,2], [2,0,0,1,2,2], [0,2,1,0,2,2]
+];
+function setupPigpen() {
+  const field = $('input');
+  const insert = symbol => {
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    const before = field.value.slice(0,start);
+    const after = field.value.slice(end);
+    const value = (before && !/\s$/.test(before) ? ' ' : '')+symbol+(after && !/^\s/.test(after) ? ' ' : '');
+    if (before.length+value.length+after.length > field.maxLength) return;
+    field.setRangeText(value,start,end,'end');
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  pigpenSymbols.forEach((symbol,index)=>{
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-label','Вставить знак '+symbol);
+    const icon = document.createElement('canvas');
+    icon.width = icon.height = 22;
+    icon.style.verticalAlign = 'middle';
+    icon.setAttribute('aria-hidden','true');
+    const path = pigpenPaths[index<18 ? index%9 : 9+(index-18)%4];
+    const context = icon.getContext('2d');
+    context.strokeStyle = context.fillStyle = '#f0f4e8';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(3+path[0]*8,3+path[1]*8);
+    for (let point=2; point<path.length; point+=2) context.lineTo(3+path[point]*8,3+path[point+1]*8);
+    context.stroke();
+    if (symbol.endsWith('·')) {
+      context.beginPath();
+      context.arc(11,11,1.65,0,2*Math.PI);
+      context.fill();
+    }
+    button.append(icon);
+    button.addEventListener('click',()=>insert(symbol));
+    $('pigpen-keys').append(button);
+  });
+  document.querySelector('[data-pigpen-insert]').addEventListener('click',()=>insert('/'));
+}
+setupPigpen();
 function decodeText(raw, key) {
   const input = raw.trim();
   if (!input) return [];
@@ -15581,6 +15637,10 @@ function decodeText(raw, key) {
   }
   function attempt(name, fn, rank) {
     try { add(name,fn(),rank); } catch {}
+  }
+  const pigpenTokens = input.match(/[┘┴└┤□├┐┬┌∨><∧][·•.]?|[^\s]/gu);
+  if (pigpenTokens?.every(token=>token==='/' || pigpenLetters.has(token.replace(/[•.]$/u,'·')))) {
+    add('Шифр масонов · Pigpen',pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7);
   }
   function bytes(name, values) {
     const data = Uint8Array.from(values);

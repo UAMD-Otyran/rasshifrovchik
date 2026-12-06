@@ -13,6 +13,8 @@
 .dancing-glyph{font-family:DancingMen,sans-serif;font-size:1.65rem;line-height:1.4}
 #dancing-preview{display:block;min-height:2.5rem;overflow-wrap:anywhere;white-space:pre-wrap}
 #dancing-keys button{min-width:2.55rem}
+.notes-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+#notes-staff{display:block;height:184px;cursor:crosshair;margin:0;border:0;border-radius:0;max-width:none}
 :root{color-scheme:dark;--bg:#131810;--panel:#1e261a;--line:#3a4832;--ink:#f0f4e8;--muted:#b3bea9;--accent:#d5f579}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:radial-gradient(ellipse at 85% 0,#2b381e,transparent 48%),var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1060px;margin:auto;padding:44px 22px 70px}header{margin-bottom:28px}h1{font-size:clamp(2.15rem,6vw,4rem);letter-spacing:-.06em;line-height:1;margin:0 0 14px}h2{margin:0 0 10px;font-size:1.33rem}p{margin:6px 0;color:var(--muted)}.box,article{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}nav,.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}nav{margin-bottom:14px}button,input,select,textarea{font:inherit;color:inherit;background:#141b12;border:1px solid var(--line);border-radius:8px;padding:8px 11px}button{cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.active,.primary{background:var(--accent);color:#222a15;border-color:var(--accent);font-weight:650}textarea{display:block;width:100%;min-height:136px;resize:vertical;font-family:monospace;margin:6px 0 12px}label{display:block}input[type=file]{max-width:100%}#key{width:200px;max-width:100%}.sub{font-size:.88rem;color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:10px;margin-top:12px}.result-head{justify-content:space-between;gap:4px}article h3{margin:0;font-size:1rem;color:var(--accent)}pre{margin:9px 0;font-size:.94rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}article button{font-size:.8rem;padding:4px 8px}#status{margin-top:16px}canvas,audio{display:block;max-width:100%;margin:14px 0}canvas{background:#111;border:1px solid var(--line);height:auto}.drop{outline:2px dashed var(--accent)}.media-controls{margin-top:12px}details{margin-top:14px}summary{cursor:pointer}
 .file-status{color:#f6b097;overflow-wrap:anywhere}.entry-list{padding:0;list-style:none;max-height:24rem;overflow:auto}.entry-list li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}.entry-list bdi{overflow-wrap:anywhere}.file-limit{margin-top:20px}
 .editor{border:0;margin:14px 0 0;padding:0;min-inline-size:0}.editor legend{padding:0;margin-bottom:8px;font-weight:650}
@@ -33,6 +35,7 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
+<button type="button" data-tab="notes" aria-pressed="false">Ноты</button>
 <button type="button" data-tab="capture" aria-pressed="false">Захват видео и звука</button>
 <button type="button" data-tab="archive" aria-pressed="false">Архивы</button>
 <button type="button" data-tab="file" aria-pressed="false">Файлы</button>
@@ -55,12 +58,11 @@
 <div class="row"><button type="button" id="dancing-back">Убрать последнего</button><button type="button" data-example="DM: hellO worlD">Пример с человечками</button></div>
 </details>
 <details>
-<summary>Семафор, ноты, резисторы и шифры с ключом</summary>
-<p>Семафор вводи парами стрелок, как видишь флажки перед собой. Косая черта отделяет слова. В нотах поддерживаются до–си и A–G с необязательной октавой. Для резисторов вводи цвета полос по порядку.</p>
+<summary>Семафор, резисторы и шифры с ключом</summary>
+<p>Семафор вводи парами стрелок, как видишь флажки перед собой. Косая черта отделяет слова. Для резисторов вводи цвета полос по порядку.</p>
 <p>Для ADFGX, ADFGVX и шифра нигилистов укажи в поле «Ключ» сначала ключ таблицы, затем через / второй ключ. Для стандартной таблицы оставь левую часть пустой.</p>
 <div class="row">
 <button type="button" data-example="↙← ↙↖">Семафор</button>
-<button type="button" data-example="ноты: до ми соль">Ноты</button>
 <button type="button" data-example="резистор: коричневый чёрный красный золотой">Резистор</button>
 <button type="button" data-example="DFAXFAFAFG" data-key="/ B">ADFGX</button>
 <button type="button" data-example="DDAVDXDXFF" data-key="/ B">ADFGVX</button>
@@ -76,6 +78,24 @@
 </div>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
+</section>
+<section id="notes-panel" hidden class="box">
+<h2>Ноты</h2>
+<p>Нажми на линию или промежуток нотного стана, чтобы добавить ноту справа. Можно также набрать ноты кнопками.</p>
+<div class="row">
+<label>Знак <select id="notes-accidental"><option value="">Без знака</option><option value="#">Диез ♯</option><option value="b">Бемоль ♭</option></select></label>
+<label>Октава для кнопок <select id="notes-octave"><option>4</option><option>5</option></select></label>
+</div>
+<div class="row media-controls" id="notes-keys"></div>
+<div id="notes-scroll" class="notes-scroll"><canvas id="notes-staff" aria-label="Нотный стан в скрипичном ключе"></canvas></div>
+<div class="row media-controls">
+<button type="button" id="notes-undo">Убрать последнюю</button>
+<button type="button" id="notes-clear">Очистить</button>
+<button type="button" id="notes-example">Пример</button>
+<button type="button" id="notes-send">Проверить во всех дешифраторах</button>
+</div>
+<p id="notes-summary" role="status">Здесь появится запись нот.</p>
+<div class="grid" id="notes-results"></div>
 </section>
 <section id="image-panel" hidden class="box">
 <h2>Картинка и видео</h2>
@@ -15762,6 +15782,24 @@ function adfgDecode(input, coordinates, square, key) {
   }
   return result;
 }
+const noteNames = [['C','до'],['D','ре'],['E','ми'],['F','фа'],['G','соль'],['A','ля'],['B','си']];
+function decodeNotes(input) {
+  const notes = input.replace(/^(?:ноты|notes)\s*:\s*/iu,'').toLowerCase().split(/[\s,;]+/);
+  const pitches = notes.map(note=>{
+    const match = /^([a-g]|до|ре|ми|фа|соль|ля|си)([#♯b♭]?)(-?\d+)?$/u.exec(note);
+    if (!match) return null;
+    const index = noteNames.findIndex(([latin,russian])=>match[1]===latin.toLowerCase() || match[1]===russian);
+    return {index,accidental:match[2],octave:match[3] ?? ''};
+  });
+  if ((notes.length>=2 || /^(?:ноты|notes)\s*:/iu.test(input)) && pitches.every(Boolean)) {
+    return [
+      ['Ноты · буквенная запись',pitches.map(({index,accidental,octave})=>noteNames[index][0]+accidental+octave).join(' ')],
+      ['Ноты · ступени до–си',pitches.map(({index,accidental})=>(index+1)+accidental).join(' ')],
+      ['Ноты · названия',pitches.map(({index,accidental,octave})=>noteNames[index][1]+accidental+octave).join(' ')]
+    ];
+  }
+  return [];
+}
 function decodeText(raw, key) {
   const input = raw.trim();
   if (!input) return [];
@@ -15807,19 +15845,7 @@ function decodeText(raw, key) {
   if (signals.every(signal=>signal==='/' || semaphoreLetters.has([...signal].sort().join('')))) {
     add('Флажковый семафор',signals.map(signal=>signal==='/' ? ' ' : semaphoreLetters.get([...signal].sort().join(''))).join(''),8);
   }
-  const noteNames = [['C','до'],['D','ре'],['E','ми'],['F','фа'],['G','соль'],['A','ля'],['B','си']];
-  const notes = input.replace(/^(?:ноты|notes)\s*:\s*/iu,'').toLowerCase().split(/[\s,;]+/);
-  const pitches = notes.map(note=>{
-    const match = /^([a-g]|до|ре|ми|фа|соль|ля|си)([#♯b♭]?)(-?\d+)?$/u.exec(note);
-    if (!match) return null;
-    const index = noteNames.findIndex(([latin,russian])=>match[1]===latin.toLowerCase() || match[1]===russian);
-    return {index,accidental:match[2],octave:match[3] ?? ''};
-  });
-  if ((notes.length>=2 || /^(?:ноты|notes)\s*:/iu.test(input)) && pitches.every(Boolean)) {
-    add('Ноты · буквенная запись',pitches.map(({index,accidental,octave})=>noteNames[index][0]+accidental+octave).join(' '),4);
-    add('Ноты · ступени до–си',pitches.map(({index,accidental})=>(index+1)+accidental).join(' '),4);
-    add('Ноты · названия',pitches.map(({index,accidental,octave})=>noteNames[index][1]+accidental+octave).join(' '),4);
-  }
+  for (const [label,value] of decodeNotes(input)) add(label,value,4);
   add('Цветовой код резистора',resistorReading(input),7);
   const keyParts = key.split('/');
   const tableKey = keyParts.length > 1 ? keyParts[0] : '';
@@ -16053,6 +16079,103 @@ function nextInput(value) {
   update();
   $('input').focus();
 }
+const staffNotes = [];
+const staffCanvas = $('notes-staff');
+const staffScroll = $('notes-scroll');
+const staffContext = staffCanvas.getContext('2d');
+const staffStep = 9;
+const staffBaseline = 158;
+const staffHeight = 184;
+function staffY(step) {
+  return staffBaseline-step*staffStep;
+}
+function staffLine(left,right,y) {
+  staffContext.beginPath();
+  staffContext.moveTo(left,y);
+  staffContext.lineTo(right,y);
+  staffContext.stroke();
+}
+function staffToken({step,accidental}) {
+  return noteNames[step%7][0]+accidental+(4+Math.floor(step/7));
+}
+function renderStaff(follow = false) {
+  const width = Math.max(360,staffScroll.clientWidth,102+staffNotes.length*44);
+  staffCanvas.width = width*2;
+  staffCanvas.height = staffHeight*2;
+  staffCanvas.style.width = width+'px';
+  staffContext.setTransform(2,0,0,2,0,0);
+  staffContext.strokeStyle = '#849174';
+  staffContext.lineWidth = 1;
+  for (let step=2; step<=10; step+=2) staffLine(12,width-12,staffY(step));
+  staffContext.fillStyle = '#e6eddd';
+  staffContext.font = '48px serif';
+  staffContext.fillText('𝄞',19,staffY(2)+5);
+  staffNotes.forEach(({step,accidental},index)=>{
+    const x = 83+index*44;
+    const y = staffY(step);
+    staffContext.strokeStyle = staffContext.fillStyle = '#d5f579';
+    for (let ledger=0; ledger>=step; ledger-=2) staffLine(x-13,x+13,staffY(ledger));
+    for (let ledger=12; ledger<=step; ledger+=2) staffLine(x-13,x+13,staffY(ledger));
+    if (accidental) {
+      staffContext.font = '19px sans-serif';
+      staffContext.fillText(accidental==='#' ? '♯' : '♭',x-25,y+6);
+    }
+    staffContext.beginPath();
+    staffContext.ellipse(x,y,8,5,-0.28,0,2*Math.PI);
+    staffContext.fill();
+    const upward = step<6;
+    const stemX = x+(upward ? 7 : -7);
+    staffContext.beginPath();
+    staffContext.moveTo(stemX,y);
+    staffContext.lineTo(stemX,y+(upward ? -29 : 29));
+    staffContext.stroke();
+  });
+  const notation = staffNotes.map(staffToken).join(' ');
+  $('notes-summary').textContent = notation || 'Здесь появится запись нот.';
+  $('notes-undo').disabled = $('notes-clear').disabled = $('notes-send').disabled = !notation;
+  const cards = decodeNotes('ноты: '+notation).map(([label,value])=>{
+    const card = document.createElement('article');
+    const title = document.createElement('h3');
+    const text = document.createElement('pre');
+    title.textContent = label;
+    text.textContent = value;
+    card.append(title,text);
+    return card;
+  });
+  $('notes-results').replaceChildren(...cards);
+  if (follow) staffScroll.scrollLeft = staffScroll.scrollWidth;
+}
+function appendStaffNote(step) {
+  if (staffNotes.length>=160) {
+    $('notes-summary').textContent = 'Можно добавить до 160 нот. Удали последнюю или очисти стан.';
+    return;
+  }
+  staffNotes.push({step,accidental:$('notes-accidental').value});
+  renderStaff(true);
+}
+noteNames.forEach(([latin,russian],index)=>{
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = russian;
+  button.title = latin;
+  button.onclick = ()=>appendStaffNote(index+7*(Number($('notes-octave').value)-4));
+  $('notes-keys').append(button);
+});
+staffCanvas.onclick = event=>{
+  const box = staffCanvas.getBoundingClientRect();
+  const y = (event.clientY-box.top)*staffHeight/box.height;
+  const step = Math.round((staffBaseline-y)/staffStep);
+  if (step>=0 && step<=14) appendStaffNote(step);
+};
+$('notes-undo').onclick = ()=>{staffNotes.pop();renderStaff(true);};
+$('notes-clear').onclick = ()=>{staffNotes.length=0;renderStaff();};
+$('notes-example').onclick = ()=>{
+  staffNotes.splice(0,staffNotes.length,...[0,2,4,7].map(step=>({step,accidental:''})));
+  renderStaff();
+};
+$('notes-send').onclick = ()=>nextInput('ноты: '+staffNotes.map(staffToken).join(' '));
+new ResizeObserver(()=>{if (!$('notes-panel').hidden) renderStaff();}).observe(staffScroll);
+renderStaff();
 const dancingField = $('input');
 const dancingFlag = $('dancing-flag');
 const dancingKeys = $('dancing-keys');

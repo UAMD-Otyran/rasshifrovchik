@@ -10,7 +10,7 @@
 .editor{border:0;margin:14px 0 0;padding:0;min-inline-size:0}.editor legend{padding:0;margin-bottom:8px;font-weight:650}
 .adjustments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;margin:12px 0}.adjustments label{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;color:var(--muted)}.adjustments input[type=range]{width:100%;padding:2px 0;accent-color:var(--accent)}.adjustments output{font-variant-numeric:tabular-nums;color:var(--ink)}
 .compact-input{width:95px}.inline-check{display:inline-flex;align-items:center;gap:5px}.video-player{display:block;max-width:100%;max-height:440px;margin:12px 0;background:#111;border-radius:8px}
-.visual-stage{position:relative;overflow:hidden;width:fit-content;max-width:100%;margin:12px 0;border:1px solid var(--line);background:repeating-conic-gradient(#242824 0% 25%,#181b18 0% 50%) 0/16px 16px}.visual-stage:focus-within{outline:2px solid var(--accent);outline-offset:2px}.visual-stage canvas{margin:0;border:0;background:transparent;cursor:crosshair}.point-marker{position:absolute;width:16px;height:16px;border:1px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;transform:translate(-50%,-50%);pointer-events:none}.point-marker::before,.point-marker::after{content:"";position:absolute;background:#fff;box-shadow:0 0 0 1px #000;inset:50% auto auto 50%;transform:translate(-50%,-50%)}.point-marker::before{width:22px;height:1px}.point-marker::after{width:1px;height:22px}
+.visual-stage{position:relative;overflow:auto;width:100%;max-height:65vh;margin:12px 0;border:1px solid var(--line);background:repeating-conic-gradient(#242824 0% 25%,#181b18 0% 50%) 0/16px 16px}.visual-stage:focus-within{outline:2px solid var(--accent);outline-offset:2px}.visual-surface{position:relative;width:max-content}.visual-stage canvas{display:block;max-width:none;height:auto;margin:0;border:0;background:transparent;cursor:crosshair}.visual-stage[data-panning] canvas{cursor:grabbing;user-select:none}.visual-stage[data-zoomed] canvas{image-rendering:pixelated}.zoom-controls output{min-width:4em;text-align:center;font-variant-numeric:tabular-nums}.zoom-controls input{width:min(160px,100%)}.point-marker{position:absolute;width:16px;height:16px;border:1px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;transform:translate(-50%,-50%);pointer-events:none}.point-marker::before,.point-marker::after{content:"";position:absolute;background:#fff;box-shadow:0 0 0 1px #000;inset:50% auto auto 50%;transform:translate(-50%,-50%)}.point-marker::before{width:22px;height:1px}.point-marker::after{width:1px;height:22px}
 #image-status,#audio-decoded,#fsk-bits{overflow-wrap:anywhere}#spectrum{cursor:crosshair}.audio-measure{min-height:1.5em}
 .media-timeline{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:4px 12px;align-items:center;margin:10px 0 0}.media-timeline input{grid-column:1/-1;margin:0;width:100%;padding:2px 0;accent-color:var(--accent)}.media-timeline output{font-variant-numeric:tabular-nums;white-space:nowrap}.media-result{margin:14px 0}.media-result video{margin-top:6px}
 .capture-player{display:block;max-width:100%;max-height:65vh;background:#111;border-radius:8px;margin-block:12px}#listen-spectrum{width:100%;height:auto;background:#111;margin-block:12px}#listen-level{width:min(100%,300px)}
@@ -103,9 +103,18 @@
     <label id="radius-control" hidden>Радиус области <output for="radius"></output><input id="radius" type="range" min="1" max="1600" value="80"></label>
   </div>
   <p id="point-info" class="sub" aria-live="polite">Нажми на изображение, чтобы узнать координаты и цвет пикселя.</p>
+  <div class="row zoom-controls" aria-label="Масштаб изображения">
+    <button id="image-zoom-out" type="button" aria-label="Уменьшить изображение">−</button>
+    <input id="image-zoom" type="range" min="100" max="800" step="25" value="100" aria-label="Масштаб относительно вписанного изображения">
+    <button id="image-zoom-in" type="button" aria-label="Увеличить изображение">+</button>
+    <output id="image-zoom-value" for="image-zoom">100%</output>
+    <button id="image-zoom-fit" type="button">Вписать</button>
+  </div>
   <div id="visual-stage" class="visual-stage">
-    <canvas id="image-view" tabindex="0" aria-label="Изображение. Нажми или используй стрелки для выбора точки"></canvas>
-    <span id="visual-marker" class="point-marker" hidden aria-hidden="true"></span>
+    <div class="visual-surface">
+      <canvas id="image-view" tabindex="0" aria-label="Изображение. Нажми или используй стрелки для выбора точки"></canvas>
+      <span id="visual-marker" class="point-marker" hidden aria-hidden="true"></span>
+    </div>
   </div>
   <div class="row">
     <button id="image-export" type="button">Сохранить PNG</button>
@@ -15975,6 +15984,7 @@ function paintVisual() {
   if (imageCanvas.width!==width || imageCanvas.height!==height) {
     imageCanvas.width = width;
     imageCanvas.height = height;
+    layoutVisualZoom();
   }
   imageContext.resetTransform();
   imageContext.clearRect(0,0,width,height);
@@ -16028,6 +16038,7 @@ function selectVisualPoint(x,y) {
   if ($('local-filter').checked) queueQrScan();
 }
 imageCanvas.addEventListener('click',event=>{
+  if (suppressZoomClick) { suppressZoomClick = false; return; }
   const bounds = imageCanvas.getBoundingClientRect();
   selectVisualPoint((event.clientX-bounds.left)*imageCanvas.width/bounds.width,
     (event.clientY-bounds.top)*imageCanvas.height/bounds.height);
@@ -16042,6 +16053,77 @@ imageCanvas.addEventListener('keydown',event=>{
   const step = event.shiftKey ? 10 : 1;
   selectVisualPoint(current.x+step*direction[0],current.y+step*direction[1]);
 });
+
+const visualStage = $('visual-stage');
+const zoomSlider = $('image-zoom');
+let zoomDrag, suppressZoomClick = false;
+
+function layoutVisualZoom() {
+  const available = visualStage.offsetWidth-2;
+  if (!visualSource || available<=0) return;
+  const fit = Math.min(1,available/imageCanvas.width,(innerHeight*.65-2)/imageCanvas.height);
+  const percent = Number(zoomSlider.value);
+  const width = Math.max(1,Math.floor(imageCanvas.width*fit*percent/100));
+  const cssWidth = width+'px';
+  if (imageCanvas.style.width!==cssWidth) imageCanvas.style.width = cssWidth;
+  visualStage.toggleAttribute('data-zoomed',percent>100);
+  $('image-zoom-value').value = percent+'%';
+  $('image-zoom-out').disabled = percent<=Number(zoomSlider.min);
+  $('image-zoom-in').disabled = percent>=Number(zoomSlider.max);
+}
+function changeVisualZoom(percent,anchorX,anchorY) {
+  if (!visualSource) return;
+  const viewport = visualStage.getBoundingClientRect();
+  anchorX ??= viewport.left+visualStage.clientWidth/2;
+  anchorY ??= viewport.top+visualStage.clientHeight/2;
+  const old = imageCanvas.getBoundingClientRect();
+  const x = clamp((anchorX-old.left)/old.width,0,1);
+  const y = clamp((anchorY-old.top)/old.height,0,1);
+  zoomSlider.value = percent;
+  layoutVisualZoom();
+  const next = imageCanvas.getBoundingClientRect();
+  visualStage.scrollLeft += next.left+x*next.width-anchorX;
+  visualStage.scrollTop += next.top+y*next.height-anchorY;
+}
+function resetVisualZoom() {
+  zoomSlider.value = '100';
+  layoutVisualZoom();
+  visualStage.scrollLeft = visualStage.scrollTop = 0;
+}
+zoomSlider.oninput = () => changeVisualZoom(zoomSlider.value);
+$('image-zoom-out').onclick = () => changeVisualZoom(Number(zoomSlider.value)-50);
+$('image-zoom-in').onclick = () => changeVisualZoom(Number(zoomSlider.value)+50);
+$('image-zoom-fit').onclick = resetVisualZoom;
+new ResizeObserver(layoutVisualZoom).observe(visualStage);
+window.addEventListener('resize',layoutVisualZoom);
+visualStage.addEventListener('wheel',event=>{
+  if (!event.altKey || !visualSource) return;
+  event.preventDefault();
+  changeVisualZoom(Number(zoomSlider.value)-Math.sign(event.deltaY)*50,event.clientX,event.clientY);
+},{passive:false});
+imageCanvas.addEventListener('pointerdown',event=>{
+  suppressZoomClick = false;
+  if (event.pointerType!=='mouse' || event.button!==0 ||
+      (visualStage.scrollWidth<=visualStage.clientWidth && visualStage.scrollHeight<=visualStage.clientHeight)) return;
+  zoomDrag = {id:event.pointerId,x:event.clientX,y:event.clientY,left:visualStage.scrollLeft,top:visualStage.scrollTop};
+});
+window.addEventListener('pointermove',event=>{
+  if (zoomDrag?.id!==event.pointerId) return;
+  const dx = event.clientX-zoomDrag.x;
+  const dy = event.clientY-zoomDrag.y;
+  if (!suppressZoomClick && Math.hypot(dx,dy)<5) return;
+  suppressZoomClick = true;
+  visualStage.setAttribute('data-panning','');
+  visualStage.scrollLeft = zoomDrag.left-dx;
+  visualStage.scrollTop = zoomDrag.top-dy;
+});
+function endVisualDrag(event) {
+  if (zoomDrag?.id!==event.pointerId) return;
+  zoomDrag = null;
+  visualStage.removeAttribute('data-panning');
+}
+window.addEventListener('pointerup',endVisualDrag);
+window.addEventListener('pointercancel',endVisualDrag);
 
 function clearQr() {
   clearTimeout(qrTimer);
@@ -16126,6 +16208,7 @@ function showVisual(drawable,originalWidth,originalHeight,time=null) {
   $('visual-editor').hidden = $('visual-editor').disabled = false;
   syncVisualControls();
   paintVisual();
+  layoutVisualZoom();
   clearQr();
   queueQrScan();
 }
@@ -16133,6 +16216,7 @@ function closeVisualSource() {
   stopVideoReverse(false);
   visualSource?.drawable.close?.();
   visualSource = visualLayout = null;
+  resetVisualZoom();
   if (paintRequest) cancelAnimationFrame(paintRequest);
   paintRequest = 0;
   clearQr();

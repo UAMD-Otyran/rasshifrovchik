@@ -16049,7 +16049,7 @@ function clearQr() {
   $('qr-status').textContent = '';
   $('image-send').hidden = true;
 }
-function readQr(source,width,height,maxSide) {
+function readQr(source,width,height,maxSide,thresholds=[]) {
   const scale = Math.min(1,maxSide/Math.max(width,height));
   const w = Math.max(1,Math.round(width*scale));
   const h = Math.max(1,Math.round(height*scale));
@@ -16060,9 +16060,23 @@ function readQr(source,width,height,maxSide) {
   const context = copy.getContext('2d',{willReadFrequently:true});
   context.fillStyle = '#fff';
   context.fillRect(0,0,copy.width,copy.height);
+  context.imageSmoothingQuality = 'high';
   context.drawImage(source,pad,pad,w,h);
   const pixels = context.getImageData(0,0,copy.width,copy.height);
-  return jsQR(pixels.data,pixels.width,pixels.height,{inversionAttempts:'attemptBoth'})?.data || '';
+  const decode = data=>jsQR(data,pixels.width,pixels.height,{inversionAttempts:'attemptBoth'})?.data || '';
+  const plain = decode(pixels.data);
+  if (plain || !thresholds.length) return plain;
+  const binary = new Uint8ClampedArray(pixels.data.length);
+  for (const threshold of thresholds) {
+    for (let i=0;i<binary.length;i+=4) {
+      const value = (pixels.data[i]*.299+pixels.data[i+1]*.587+pixels.data[i+2]*.114)<threshold ? 0 : 255;
+      binary[i] = binary[i+1] = binary[i+2] = value;
+      binary[i+3] = 255;
+    }
+    const found = decode(binary);
+    if (found) return found;
+  }
+  return '';
 }
 function scanVisual(fullSize=false) {
   if (!visualSource) return;
@@ -16074,11 +16088,13 @@ function scanVisual(fullSize=false) {
   const {width,height} = imageCanvas;
   try {
     qrText = readQr(imageCanvas,width,height,1800);
+    if (!qrText) qrText = readQr(imageCanvas,width,height,360,[128,192,224]);
     if (!qrText && fullSize) {
       if (Math.max(width,height)>1800) qrText = readQr(imageCanvas,width,height,8192);
       if (!qrText) {
         const source = visualSource;
-        qrText = readQr(source.drawable,source.width,source.height,8192);
+        qrText = readQr(source.drawable,source.width,source.height,8192) ||
+          readQr(source.drawable,source.width,source.height,360,[128,192,224]);
       }
     }
     $('qr-status').textContent = qrText ? 'QR: '+qrText :

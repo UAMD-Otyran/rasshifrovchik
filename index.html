@@ -35,7 +35,6 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
-<button type="button" data-tab="notes" aria-pressed="false">Ноты</button>
 <button type="button" data-tab="capture" aria-pressed="false">Захват видео и звука</button>
 <button type="button" data-tab="archive" aria-pressed="false">Архивы</button>
 <button type="button" data-tab="file" aria-pressed="false">Файлы</button>
@@ -56,6 +55,24 @@
 <div class="row" id="dancing-keys"></div>
 <output class="dancing-glyph" id="dancing-preview" aria-label="Введённые позы"></output>
 <div class="row"><button type="button" id="dancing-back">Убрать последнего</button><button type="button" data-example="DM: hellO worlD">Пример с человечками</button></div>
+</details>
+<details id="notes-tool">
+<summary>Ноты</summary>
+<p>Нажми на линию или промежуток нотного стана, чтобы добавить ноту справа. Можно также набрать ноты кнопками.</p>
+<div class="row">
+<label>Знак <select id="notes-accidental"><option value="">Без знака</option><option value="#">Диез ♯</option><option value="b">Бемоль ♭</option></select></label>
+<label>Октава для кнопок <select id="notes-octave"><option>4</option><option>5</option></select></label>
+</div>
+<div class="row media-controls" id="notes-keys"></div>
+<div id="notes-scroll" class="notes-scroll"><canvas id="notes-staff" aria-label="Нотный стан в скрипичном ключе"></canvas></div>
+<div class="row media-controls">
+<button type="button" id="notes-undo">Убрать последнюю</button>
+<button type="button" id="notes-clear">Очистить</button>
+<button type="button" id="notes-example">Пример</button>
+<button type="button" id="notes-send">Проверить во всех дешифраторах</button>
+</div>
+<p id="notes-summary" role="status">Здесь появится запись нот.</p>
+<div class="grid" id="notes-results"></div>
 </details>
 <details>
 <summary>Семафор, резисторы и шифры с ключом</summary>
@@ -78,24 +95,6 @@
 </div>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
-</section>
-<section id="notes-panel" hidden class="box">
-<h2>Ноты</h2>
-<p>Нажми на линию или промежуток нотного стана, чтобы добавить ноту справа. Можно также набрать ноты кнопками.</p>
-<div class="row">
-<label>Знак <select id="notes-accidental"><option value="">Без знака</option><option value="#">Диез ♯</option><option value="b">Бемоль ♭</option></select></label>
-<label>Октава для кнопок <select id="notes-octave"><option>4</option><option>5</option></select></label>
-</div>
-<div class="row media-controls" id="notes-keys"></div>
-<div id="notes-scroll" class="notes-scroll"><canvas id="notes-staff" aria-label="Нотный стан в скрипичном ключе"></canvas></div>
-<div class="row media-controls">
-<button type="button" id="notes-undo">Убрать последнюю</button>
-<button type="button" id="notes-clear">Очистить</button>
-<button type="button" id="notes-example">Пример</button>
-<button type="button" id="notes-send">Проверить во всех дешифраторах</button>
-</div>
-<p id="notes-summary" role="status">Здесь появится запись нот.</p>
-<div class="grid" id="notes-results"></div>
 </section>
 <section id="image-panel" hidden class="box">
 <h2>Картинка и видео</h2>
@@ -16174,7 +16173,7 @@ $('notes-example').onclick = ()=>{
   renderStaff();
 };
 $('notes-send').onclick = ()=>nextInput('ноты: '+staffNotes.map(staffToken).join(' '));
-new ResizeObserver(()=>{if (!$('notes-panel').hidden) renderStaff();}).observe(staffScroll);
+new ResizeObserver(()=>{if ($('notes-tool').open && !$('text-panel').hidden) renderStaff();}).observe(staffScroll);
 renderStaff();
 const dancingField = $('input');
 const dancingFlag = $('dancing-flag');

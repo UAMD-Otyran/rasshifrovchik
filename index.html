@@ -40,7 +40,7 @@
 <div class="row" id="pigpen-keys"></div>
 <div class="row"><button type="button" data-pigpen-insert="/">Пробел между словами</button><button type="button" data-example="┬ □ └· └· ├· / ∨· ├· ┌· └· ┤">Пример Pigpen</button></div>
 </details>
-<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
+<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
 </div>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
@@ -15627,6 +15627,57 @@ function setupPigpen() {
   document.querySelector('[data-pigpen-insert]').addEventListener('click',()=>insert('/'));
 }
 setupPigpen();
+const goldBugSymbols = '52-†81346,709*‡.$();?¶]¢:[';
+const base91Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~"';
+function base91Bytes(input) {
+  const result = [];
+  let pending = -1, buffer = 0, bits = 0;
+  for (const symbol of input) {
+    const digit = base91Alphabet.indexOf(symbol);
+    if (digit < 0) return null;
+    if (pending < 0) {
+      pending = digit;
+      continue;
+    }
+    const pair = pending + digit * 91;
+    buffer |= pair << bits;
+    bits += (pair & 8191) > 88 ? 13 : 14;
+    while (bits >= 8) {
+      result.push(buffer & 255);
+      buffer >>>= 8;
+      bits -= 8;
+    }
+    pending = -1;
+  }
+  if (pending >= 0) result.push((buffer | (pending << bits)) & 255);
+  return result;
+}
+function uuencodeBytes(raw) {
+  const lines = raw.replace(/^\s*\r?\n|(?:\r?\n)+$/g,'').split(/\r?\n/);
+  const wrapped = /^begin [0-7]{3,4} .+$/i.test(lines[0]);
+  if (wrapped) {
+    lines.shift();
+    if (lines.pop()?.trim() !== 'end') return null;
+  }
+  const terminated = /^[ `]$/.test(lines.at(-1) ?? '');
+  if (terminated) lines.pop();
+  const result = [];
+  for (const line of lines) {
+    const count = line.charCodeAt(0)-32;
+    const width = Math.ceil(count/3)*4;
+    if (!(count >= 1 && count <= 45) || line.length !== width+1 || /[^ -`]/.test(line)) return null;
+    const offset = result.length;
+    for (let i=1; i<line.length; i+=4) {
+      const a = (line.charCodeAt(i)-32)&63;
+      const b = (line.charCodeAt(i+1)-32)&63;
+      const c = (line.charCodeAt(i+2)-32)&63;
+      const d = (line.charCodeAt(i+3)-32)&63;
+      result.push((a<<2)|(b>>4),((b<<4)|(c>>2))&255,((c<<6)|d)&255);
+    }
+    result.length = offset+count;
+  }
+  return result.length ? result : null;
+}
 function decodeText(raw, key) {
   const input = raw.trim();
   if (!input) return [];
@@ -15655,6 +15706,17 @@ function decodeText(raw, key) {
   }
   const keyBytes = new TextEncoder().encode(key);
   const compact = input.replace(/\s/g,'');
+  if (compact.length >= 2 && [...compact].every(symbol=>goldBugSymbols.includes(symbol)) &&
+      /[^0-9\s]/.test(input)) {
+    const decoded = [...input].map(symbol=>/\s/.test(symbol) ? symbol : en[goldBugSymbols.indexOf(symbol)]).join('');
+    add('Шифр «Золотой жук»',decoded,/[†‡¶¢]/.test(input) ? 7 : 1);
+  }
+  const uuencoded = uuencodeBytes(raw);
+  if (uuencoded) bytes('UUencode',uuencoded);
+  if (compact.length >= 2) {
+    const base91 = base91Bytes(compact);
+    if (base91) attempt('Base91 → UTF-8',()=>new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(base91)),/[^a-z0-9]/i.test(compact) ? 4 : 0);
+  }
   const adobe85 = compact.startsWith('<~') && compact.endsWith('~>');
   if (adobe85 || (compact.length>=5 && /^[!-uz]+$/.test(compact) && /[^\da-z]/i.test(compact))) {
     try { bytes('ASCII85',ascii85Bytes(adobe85 ? compact.slice(2,-2) : compact)); } catch {}

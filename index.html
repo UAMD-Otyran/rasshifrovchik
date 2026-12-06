@@ -24,8 +24,7 @@
 <button type="button" data-tab="text" class="active" aria-pressed="true">Текст</button>
 <button type="button" data-tab="image" aria-pressed="false">Картинка и видео</button>
 <button type="button" data-tab="audio" aria-pressed="false">Звук</button>
-<button type="button" data-tab="capture" aria-pressed="false">Захват видео</button>
-<button type="button" data-tab="listen" aria-pressed="false">Прослушка звука</button>
+<button type="button" data-tab="capture" aria-pressed="false">Захват видео и звука</button>
 <button type="button" data-tab="archive" aria-pressed="false">Архивы</button>
 <button type="button" data-tab="file" aria-pressed="false">Файлы</button>
 </nav>
@@ -170,7 +169,7 @@
 </div>
 </section>
 <section id="capture-panel" class="box" hidden>
-  <h2>Захват видео</h2>
+  <h2>Захват видео и звука</h2>
   <p class="sub">Выбери вкладку с роликом, окно или экран в окне браузера.</p>
   <div class="row">
     <button type="button" id="capture-start" class="primary">Начать захват</button>
@@ -190,15 +189,12 @@
       <button type="button" id="capture-frame">Открыть кадр в редакторе</button>
     </div>
   </div>
-</section>
-<section id="listen-panel" class="box" hidden>
-  <h2>Прослушка звука</h2>
-  <p class="sub">Включи «Поделиться звуком» при выборе источника. Звук из всех приложений доступен, если браузер предлагает передачу системного звука.</p>
+  <h3>Звук</h3>
+  <p class="sub">Включи «Поделиться звуком» при выборе источника. Звук из всех приложений доступен, если браузер предлагает передачу системного звука. При захвате звука сразу начинается запись фрагмента до двух минут.</p>
   <div class="row">
-    <button type="button" id="listen-start" class="primary">Включить прослушку</button>
-    <button type="button" id="listen-stop" disabled>Остановить</button>
     <button type="button" id="listen-fragment" disabled>Начать фрагмент</button>
-    <button type="button" id="listen-analyze" disabled>Открыть фрагмент для анализа</button>
+    <button type="button" id="listen-analyze" disabled>Сразу в анализ Морзе</button>
+    <button type="button" id="listen-download" disabled>Скачать запись</button>
   </div>
   <p id="listen-status" role="status"></p>
   <p id="listen-fragment-status" class="sub" role="status"></p>
@@ -16470,6 +16466,7 @@ async function loadAudio(file) {
     channels.querySelector('[value="difference"]').disabled = data.numberOfChannels<2;
     if (channels.selectedOptions[0].disabled) channels.value = 'mix';
     await drawSpectrum();
+    return generation===audioGeneration ? data : null;
   } catch (error) {
     if (generation!==audioGeneration) return;
     $('audio-status').textContent = error.name==='Error' ? error.message : 'Не удалось обработать аудио. Попробуй WAV, MP3 или OGG.';
@@ -17681,36 +17678,31 @@ const captureVideo = $('capture-player');
 const liveSpectrum = $('listen-spectrum');
 const liveSpectrumContext = liveSpectrum.getContext('2d');
 
-function displayStatus(kind,message) {
-  $(kind+'-status').textContent = message;
-}
-function displayButtons(kind,busy,active=false) {
-  $(kind+'-start').disabled = busy;
-  $(kind+'-stop').disabled = !active;
-  if (kind==='capture') $('capture-controls').hidden = !active;
-  else $('listen-fragment').disabled = !active || !!fragmentJob;
+function syncFragmentControls() {
+  const recording = fragmentJob?.recorder.state==='recording';
+  $('listen-fragment').disabled = fragmentJob ? !recording : !displaySession?.hasAudio;
+  $('listen-analyze').disabled = $('listen-download').disabled = !recording && !capturedClip;
 }
 function stopDisplayCapture(message='Захват остановлен.') {
   const session = displaySession;
   if (!session) return;
   displaySession = null;
-  if (session.fragment?.recorder.state==='recording') session.fragment.recorder.stop();
-  clearTimeout(session.fragment?.timer);
+  if (fragmentJob?.recorder.state==='recording') finishActiveFragment();
   clearInterval(session.timer);
   session.source?.disconnect();
   if (session.stream) turnOffStream(session.stream);
-  if (session.kind==='capture') {
-    captureVideo.pause();
-    captureVideo.srcObject = null;
-    captureVideo.hidden = true;
-    $('capture-pause').textContent = 'Пауза';
-  }
-  if (session.kind==='listen') $('listen-level').value = 0;
-  displayButtons(session.kind,false);
-  displayStatus(session.kind,message);
+  captureVideo.pause();
+  captureVideo.srcObject = null;
+  captureVideo.hidden = true;
+  $('capture-pause').textContent = 'Пауза';
+  $('listen-level').value = 0;
+  $('capture-start').disabled = false;
+  $('capture-stop').disabled = $('capture-controls').hidden = true;
+  $('capture-status').textContent = message;
+  syncFragmentControls();
 }
 function stopDisplayOnNavigation(destination) {
-  if (displaySession && displaySession.kind!==destination) stopDisplayCapture();
+  if (displaySession && destination!=='capture') stopDisplayCapture();
 }
 function captureFilter() {
   return 'brightness('+ $('capture-brightness').value + '%) contrast('+ $('capture-contrast').value +
@@ -17756,24 +17748,26 @@ function showLiveSpectrum(session,context,tracks) {
     liveSpectrumContext.putImageData(strip,width-step,0);
   },50);
 }
-async function startDisplayCapture(kind) {
+async function startDisplayCapture() {
   if (displaySession) return;
+  const status = $('capture-status');
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    displayStatus(kind,'В этом браузере захват экрана недоступен. Попробуй Chrome или Edge на компьютере.');
+    status.textContent = 'В этом браузере захват экрана недоступен. Попробуй Chrome или Edge на компьютере.';
     return;
   }
-  const session = {kind};
+  const session = {};
   displaySession = session;
-  displayButtons(kind,true);
-  displayStatus(kind,'Выбери источник в окне браузера.');
+  $('capture-start').disabled = true;
+  status.textContent = 'Выбери источник в окне браузера.';
   try {
-    if (kind==='listen') {
-      session.context = getAudioContext();
-      session.ready = session.context.resume().catch(()=>{});
-    }
-    const options = {video:true,audio:kind==='listen',selfBrowserSurface:'exclude'};
-    if (kind==='listen') options.systemAudio = 'include';
-    const stream = await navigator.mediaDevices.getDisplayMedia(options);
+    let context;
+    try {
+      context = getAudioContext();
+      context.resume().catch(()=>{});
+    } catch {}
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video:true,audio:true,selfBrowserSurface:'exclude',systemAudio:'include'
+    });
     if (displaySession!==session) {
       turnOffStream(stream);
       return;
@@ -17781,43 +17775,45 @@ async function startDisplayCapture(kind) {
     session.stream = stream;
     for (const track of stream.getTracks()) {
       track.addEventListener('ended',()=>{
-        if (displaySession===session) stopDisplayCapture();
+        if (displaySession!==session) return;
+        if (track.kind==='video') stopDisplayCapture();
+        else {
+          session.hasAudio = false;
+          clearInterval(session.timer);
+          session.source?.disconnect();
+          session.source = null;
+          if (fragmentJob?.recorder.state==='recording') finishActiveFragment();
+          $('listen-status').textContent = 'Передача звука остановилась.';
+          $('listen-level').value = 0;
+          syncFragmentControls();
+        }
       },{once:true});
     }
-    if (kind==='capture') {
-      captureVideo.srcObject = stream;
-      captureVideo.hidden = false;
-      await captureVideo.play();
-      if (displaySession!==session) return;
-      displayStatus(kind,'Показ идёт.');
+    captureVideo.srcObject = stream;
+    captureVideo.hidden = false;
+    $('capture-stop').disabled = false;
+    await captureVideo.play();
+    if (displaySession!==session) return;
+    $('capture-controls').hidden = false;
+    status.textContent = 'Захват идёт.';
+    const tracks = stream.getAudioTracks();
+    session.hasAudio = tracks.length>0;
+    if (session.hasAudio) {
+      if (context?.state==='running') showLiveSpectrum(session,context,tracks);
+      $('listen-status').textContent = 'Звук поступает из выбранного источника.';
+      startListenFragment();
     } else {
-      const tracks = stream.getAudioTracks();
-      if (!tracks.length) {
-        stopDisplayCapture('Источник передал только изображение. Выбери вкладку и включи «Поделиться звуком».');
-        return;
-      }
-      let timer;
-      await Promise.race([session.ready,new Promise(resolve=>{timer=setTimeout(resolve,500);})]);
-      clearTimeout(timer);
-      if (displaySession!==session) return;
-      if (session.context.state!=='running') {
-        stopDisplayCapture('Браузер приостановил обработку звука. Попробуй включить захват снова.');
-        return;
-      }
-      showLiveSpectrum(session,session.context,tracks);
-      displayStatus(kind,'Звук поступает из выбранного источника.');
+      $('listen-status').textContent = 'Источник передал только изображение. Для звука включи «Поделиться звуком» при выборе вкладки.';
     }
-    displayButtons(kind,true,true);
+    syncFragmentControls();
   } catch (error) {
     if (displaySession!==session) return;
     stopDisplayCapture(error.name==='NotAllowedError'?'Доступ к источнику не был предоставлен.':
       'Захват недоступен для этого источника. Попробуй выбрать вкладку браузера.');
   }
 }
-for (const kind of ['capture','listen']) {
-  $(kind+'-start').onclick = () => startDisplayCapture(kind);
-  $(kind+'-stop').onclick = () => stopDisplayCapture();
-}
+$('capture-start').onclick = startDisplayCapture;
+$('capture-stop').onclick = () => stopDisplayCapture();
 $('capture-pause').onclick = async () => {
   if (!displaySession || captureVideo.hidden) return;
   if (captureVideo.paused) {
@@ -17838,53 +17834,89 @@ $('capture-frame').onclick = () => {
     if (blob) dispatchFile(new File([blob],'screen-frame.png',{type:'image/png'}),['image']);
   },'image/png');
 };
-function finishListenFragment(fragment) {
-  clearTimeout(fragment.timer);
-  if (fragmentJob!==fragment) return;
-  fragmentJob = null;
-  const type = (fragment.parts[0]?.type || fragment.recorder.mimeType || '').split(';')[0];
-  const extension = {'audio/webm':'webm','audio/ogg':'ogg','audio/mp4':'m4a'}[type];
-  capturedClip = !fragment.error && extension && fragment.bytes ?
-    new File(fragment.parts,'captured-audio.'+extension,{type}) : null;
-  $('listen-fragment').textContent = 'Начать фрагмент';
-  $('listen-fragment').disabled = displaySession?.kind!=='listen';
-  $('listen-analyze').disabled = !capturedClip;
-  $('listen-fragment-status').textContent = capturedClip ? 'Фрагмент готов к анализу.' : 'Не удалось получить звуковой фрагмент.';
+async function sendCapturedMorse(file) {
+  queueFileScan(file);
+  tab('audio');
+  const buffer = await loadAudio(file);
+  if (!buffer || buffer!==audioBuffer || $('audio-panel').hidden) return;
+  $('audio-morse').closest('details').open = true;
+  $('audio-morse').click();
 }
-$('listen-fragment').onclick = () => {
-  const session = displaySession;
-  if (session?.kind!=='listen' || !session.stream) return;
-  if (fragmentJob?.recorder.state==='recording') {
-    fragmentJob.recorder.stop();
+function useCapturedClip(action,file) {
+  if (action==='download') downloadBlob(file,file.name);
+  if (action==='analyze') sendCapturedMorse(file);
+}
+async function finishListenFragment(fragment) {
+  clearTimeout(fragment.timer);
+  if (fragmentJob!==fragment || fragment.finishing) return;
+  fragment.finishing = true;
+  $('listen-fragment-status').textContent = 'Подготавливаю звуковой фрагмент…';
+  syncFragmentControls();
+  try {
+    const type = (fragment.parts[0]?.type || fragment.recorder.mimeType || '').split(';')[0];
+    const extension = {'audio/webm':'webm','audio/ogg':'ogg','audio/mp4':'m4a'}[type];
+    if (fragment.error || !extension || !fragment.bytes) throw Error();
+    let blob = new Blob(fragment.parts,{type});
+    if (extension==='webm') {
+      const fixed = await ysFixWebmDuration(blob,Math.max(1,(fragment.stopped||performance.now())-fragment.started),{logger:false});
+      blob = await keepWebmSegmentStreaming(fixed);
+    }
+    const file = new File([blob],'captured-audio.'+extension,{type});
+    await inspectFile(file,['audio']);
+    capturedClip = file;
+    $('listen-fragment-status').textContent = 'Фрагмент готов.';
+    for (const action of fragment.actions) useCapturedClip(action,file);
+  } catch {
+    capturedClip = null;
+    $('listen-fragment-status').textContent = 'Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.';
+  } finally {
+    fragmentJob = null;
+    $('listen-fragment').textContent = 'Начать фрагмент';
+    syncFragmentControls();
+  }
+}
+function finishActiveFragment(action) {
+  if (capturedClip && action) {
+    useCapturedClip(action,capturedClip);
     return;
   }
-  if (fragmentJob) return;
+  const fragment = fragmentJob;
+  if (!fragment || fragment.recorder.state!=='recording') return;
+  if (action) fragment.actions.add(action);
+  fragment.stopped = performance.now();
+  fragment.recorder.stop();
+  syncFragmentControls();
+}
+function startListenFragment() {
+  const session = displaySession;
+  if (!session?.hasAudio || fragmentJob) return;
   try {
     const mimeType = ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
     const stream = new MediaStream(session.stream.getAudioTracks());
     const recorder = new MediaRecorder(stream,mimeType ? {mimeType} : {});
-    const fragment = {recorder,parts:[],bytes:0};
+    const fragment = {recorder,parts:[],bytes:0,actions:new Set(),started:performance.now()};
     recorder.ondataavailable = ({data})=>{
-      if (appendMediaChunk(fragment,data) && recorder.state==='recording') recorder.stop();
+      if (appendMediaChunk(fragment,data)) finishActiveFragment();
     };
     recorder.onstop = () => finishListenFragment(fragment);
     recorder.onerror = () => { fragment.error = true; finishListenFragment(fragment); };
     recorder.start(500);
-    session.fragment = fragmentJob = fragment;
+    fragmentJob = fragment;
     capturedClip = null;
-    $('listen-analyze').disabled = true;
     $('listen-fragment').textContent = 'Завершить фрагмент';
     $('listen-fragment-status').textContent = 'Записывается фрагмент до двух минут.';
-    fragment.timer = setTimeout(()=>{
-      if (recorder.state==='recording') recorder.stop();
-    },120_000);
+    fragment.timer = setTimeout(finishActiveFragment,120_000);
+    syncFragmentControls();
   } catch {
     $('listen-fragment-status').textContent = 'Браузер не поддерживает сохранение фрагмента.';
   }
+}
+$('listen-fragment').onclick = () => {
+  if (fragmentJob) finishActiveFragment();
+  else startListenFragment();
 };
-$('listen-analyze').onclick = () => {
-  if (capturedClip) dispatchFile(capturedClip,['audio']);
-};
+$('listen-analyze').onclick = () => finishActiveFragment('analyze');
+$('listen-download').onclick = () => finishActiveFragment('download');
 window.addEventListener('pagehide',()=>stopDisplayCapture());
 
 </script>

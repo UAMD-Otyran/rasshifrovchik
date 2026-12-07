@@ -57,6 +57,23 @@
 <output class="dancing-glyph" id="dancing-preview" aria-label="Введённые позы"></output>
 <div class="row"><button type="button" id="dancing-back">Убрать последнего</button><button type="button" data-example="DM: hellO worlD">Пример с человечками</button></div>
 </details>
+<details id="matrix-tool">
+<summary>Матрицы</summary>
+<p>Каждая строка матрицы с новой строки. Числа через пробел, дроби можно вводить как 1/3.</p>
+<div class="grid">
+<label>Матрица A<textarea id="matrix-a" maxlength="6000" spellcheck="false" placeholder="1 2&#10;3 4"></textarea></label>
+<label>Матрица B<textarea id="matrix-b" maxlength="6000" spellcheck="false" placeholder="2 0&#10;0 2"></textarea></label>
+</div>
+<div class="row">
+<label>Операция <select id="matrix-op">
+<option value="add">A + B</option><option value="subtract">A − B</option><option value="multiply">A × B</option>
+<option value="transpose">Транспонировать A</option><option value="determinant">Определитель A</option>
+<option value="rank">Ранг A</option><option value="inverse">Обратная к A</option>
+</select></label>
+<button type="button" id="matrix-run">Вычислить</button><button type="button" id="matrix-example">Пример</button>
+</div>
+<pre id="matrix-result" role="status"></pre>
+</details>
 <details id="notes-tool">
 <summary>Ноты</summary>
 <p>Нажми на линию или промежуток нотного стана, чтобы добавить ноту справа. Можно также набрать ноты кнопками.</p>
@@ -16084,6 +16101,89 @@ function nextInput(value) {
   update();
   $('input').focus();
 }
+function matrixFraction(n, d = 1n) {
+  if (d === 0n) throw Error('Знаменатель не может быть нулём.');
+  if (d < 0n) { n = -n; d = -d; }
+  let a = n < 0n ? -n : n, b = d;
+  while (b) [a,b] = [b,a%b];
+  return [n/a,d/a];
+}
+const matrixZero = [0n,1n], matrixOne = [1n,1n];
+const matrixSum = ([a,b],[c,d])=>matrixFraction(a*d+b*c,b*d);
+const matrixDifference = ([a,b],[c,d])=>matrixFraction(a*d-b*c,b*d);
+const matrixProduct = ([a,b],[c,d])=>matrixFraction(a*c,b*d);
+const matrixQuotient = ([a,b],[c,d])=>matrixFraction(a*d,b*c);
+function parseMatrix(input, name) {
+  const rows = input.trim().split(/\s*\n\s*|\s*;\s*/).map(row=>row.trim().split(/\s+/));
+  const width = rows[0].length;
+  if (rows.length > 12 || width > 12 || rows.some(row=>row.length!==width)) {
+    throw Error('Матрица '+name+' должна быть прямоугольной, до 12 × 12.');
+  }
+  return rows.map(row=>row.map(token=>{
+    if (/^[+-]?\d{1,24}\/[+-]?\d{1,24}$/.test(token)) return matrixFraction(...token.split('/').map(BigInt));
+    const decimal = /^([+-]?)(\d{1,24})(?:[.,](\d{1,24}))?$/.exec(token);
+    if (!decimal) throw Error('Проверь числа в матрице '+name+'.');
+    const fraction = decimal[3] ?? '';
+    return matrixFraction(BigInt(decimal[1]+decimal[2]+fraction),10n**BigInt(fraction.length));
+  }));
+}
+function reduceMatrix(a, inverse) {
+  const height = a.length, width = a[0].length;
+  const rows = a.map((row,i)=>inverse ? [...row,...a.map((_,j)=>i===j ? matrixOne : matrixZero)] : [...row]);
+  let rank = 0, determinant = matrixOne;
+  for (let col=0; col<width && rank<height; col++) {
+    const pivot = rows.findIndex((row,index)=>index>=rank && row[col][0]!==0n);
+    if (pivot<0) continue;
+    if (pivot!==rank) {
+      [rows[rank],rows[pivot]] = [rows[pivot],rows[rank]];
+      determinant = [-determinant[0],determinant[1]];
+    }
+    const divisor = rows[rank][col];
+    determinant = matrixProduct(determinant,divisor);
+    rows[rank] = rows[rank].map(value=>matrixQuotient(value,divisor));
+    for (let i=inverse ? 0 : rank+1; i<height; i++) {
+      if (i===rank || rows[i][col][0]===0n) continue;
+      const factor = rows[i][col];
+      rows[i] = rows[i].map((value,j)=>matrixDifference(value,matrixProduct(factor,rows[rank][j])));
+    }
+    rank++;
+  }
+  return {rank,determinant:rank===height ? determinant : matrixZero,rows};
+}
+function calculateMatrix(a,b,op) {
+  if (op==='transpose') return a[0].map((_,i)=>a.map(row=>row[i]));
+  if (op==='multiply') {
+    if (a[0].length!==b.length) throw Error('Число столбцов A должно совпадать с числом строк B.');
+    return a.map(row=>b[0].map((_,j)=>row.reduce((sum,value,i)=>matrixSum(sum,matrixProduct(value,b[i][j])),matrixZero)));
+  }
+  if (op==='add' || op==='subtract') {
+    if (a.length!==b.length || a[0].length!==b[0].length) throw Error('У матриц A и B должен быть одинаковый размер.');
+    const operation = op==='add' ? matrixSum : matrixDifference;
+    return a.map((row,i)=>row.map((value,j)=>operation(value,b[i][j])));
+  }
+  if (op!=='rank' && a.length!==a[0].length) throw Error('Для этой операции нужна квадратная матрица A.');
+  const {rank,determinant,rows} = reduceMatrix(a,op==='inverse');
+  if (op==='rank') return [[matrixFraction(BigInt(rank))]];
+  if (op==='determinant') return [[determinant]];
+  if (rank!==a.length) throw Error('Обратной матрицы нет. Определитель равен нулю.');
+  return rows.map(row=>row.slice(a.length));
+}
+$('matrix-run').onclick = ()=>{
+  const result = $('matrix-result');
+  try {
+    const op = $('matrix-op').value;
+    const a = parseMatrix($('matrix-a').value,'A');
+    const b = ['add','subtract','multiply'].includes(op) ? parseMatrix($('matrix-b').value,'B') : null;
+    result.textContent = calculateMatrix(a,b,op).map(row=>row.map(([n,d])=>d===1n ? String(n) : n+'/'+d).join('  ')).join('\n');
+  } catch (error) {
+    result.textContent = error.message;
+  }
+};
+$('matrix-example').onclick = ()=>{
+  $('matrix-a').value = '1 2\n3 4';
+  $('matrix-b').value = '2 0\n0 2';
+  $('matrix-run').click();
+};
 const staffNotes = [];
 const staffCanvas = $('notes-staff');
 const staffScroll = $('notes-scroll');

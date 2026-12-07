@@ -46,6 +46,7 @@
 <textarea id="input" maxlength="24000" spellcheck="false" placeholder="Например, 01001000 01001001"></textarea>
 <div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
 <div class="row media-controls"><span class="sub">Примеры</span><button data-example="01001000 01001001">Двоичный</button><button data-example="... --- ...">Морзе</button><button data-example="0J/RgNC40LLQtdGC">Base64</button><button data-example="LXFOPVEFRNHR" data-key="LEMON">Виженер</button>
+<button type="button" data-example="1 2&#10;3 4">Матрицы</button>
 <button type="button" data-example="3‡0† 2?3">Золотой жук</button>
 <button type="button" data-example="&gt;OwJh&gt;}A&quot;=r@@Y?F">Base91</button>
 <button type="button" data-example="begin 644 clue.txt&#10;#0V%T&#10;&#96;&#10;end">UUencode</button></div>
@@ -111,7 +112,7 @@
 <div class="row" id="pigpen-keys"></div>
 <div class="row"><button type="button" data-pigpen-insert="/">Пробел между словами</button><button type="button" data-example="┬ □ └· └· ├· / ∨· ├· ┌· └· ┤">Пример Pigpen</button></div>
 </details>
-<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», пляшущих человечков, семафор, ноты, цветовые полосы резисторов, ADFGX, ADFGVX, шифр нигилистов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
+<details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», пляшущих человечков, семафор, ноты, цветовые полосы резисторов, ADFGX, ADFGVX, шифр нигилистов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, числовые матрицы, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
 </div>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
@@ -15835,7 +15836,7 @@ function decodeText(raw, key) {
   function attempt(name, fn, rank) {
     try { add(name,fn(),rank); } catch {}
   }
-  for (const [label,value] of detectMatrixResults(input)) add(label,value,7);
+  for (const [label,value] of detectMatrixResults(input)) add('Матрицы · '+label,value,7);
   const pigpenTokens = input.match(/[┘┴└┤□├┐┬┌∨><∧][·•.]?|[^\s]/gu);
   if (pigpenTokens?.every(token=>token==='/' || pigpenLetters.has(token.replace(/[•.]$/u,'·')))) {
     add('Шифр масонов · Pigpen',pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7);

@@ -59,13 +59,14 @@
 </details>
 <details id="matrix-tool">
 <summary>Матрицы</summary>
-<p>Каждая строка матрицы с новой строки. Числа через пробел, дроби можно вводить как 1/3.</p>
+<p>Вводи числа через пробел, строки с новой строки. Дроби можно писать как 1/3. Матрица B нужна только для действий с двумя матрицами.</p>
 <div class="grid">
 <label>Матрица A<textarea id="matrix-a" maxlength="6000" spellcheck="false" placeholder="1 2&#10;3 4"></textarea></label>
 <label>Матрица B<textarea id="matrix-b" maxlength="6000" spellcheck="false" placeholder="2 0&#10;0 2"></textarea></label>
 </div>
 <div class="row">
 <label>Операция <select id="matrix-op">
+<option value="auto">Все подходящие операции</option>
 <option value="add">A + B</option><option value="subtract">A − B</option><option value="multiply">A × B</option>
 <option value="transpose">Транспонировать A</option><option value="determinant">Определитель A</option>
 <option value="rank">Ранг A</option><option value="inverse">Обратная к A</option>
@@ -16168,13 +16169,53 @@ function calculateMatrix(a,b,op) {
   if (rank!==a.length) throw Error('Обратной матрицы нет. Определитель равен нулю.');
   return rows.map(row=>row.slice(a.length));
 }
+function formatMatrix(matrix) {
+  return matrix.map(row=>row.map(([n,d])=>d===1n ? String(n) : n+'/'+d).join('  ')).join('\n');
+}
+function matrixReport(a, bText) {
+  const report = [];
+  const show = (label,operation,b = null)=>{
+    report.push(label+'\n'+formatMatrix(calculateMatrix(a,b,operation)));
+  };
+  show('Транспонированная A','transpose');
+  show('Ранг A','rank');
+  if (a.length===a[0].length) {
+    const determinant = calculateMatrix(a,null,'determinant');
+    report.push('Определитель A\n'+formatMatrix(determinant));
+    if (determinant[0][0][0]===0n) report.push('Обратной матрицы нет. Определитель равен нулю.');
+    else show('Обратная к A','inverse');
+  }
+  if (bText.trim()) {
+    let b;
+    try {
+      b = parseMatrix(bText,'B');
+    } catch (error) {
+      report.push(error.message);
+      return report.join('\n\n');
+    }
+    const sameShape = a.length===b.length && a[0].length===b[0].length;
+    if (sameShape) {
+      show('A + B','add',b);
+      show('A − B','subtract',b);
+    }
+    const canMultiply = a[0].length===b.length;
+    if (canMultiply) show('A × B','multiply',b);
+    if (!sameShape && !canMultiply) report.push('Размеры A и B не подходят для сложения, вычитания или умножения A × B.');
+  }
+  return report.join('\n\n');
+}
 $('matrix-run').onclick = ()=>{
   const result = $('matrix-result');
   try {
     const op = $('matrix-op').value;
     const a = parseMatrix($('matrix-a').value,'A');
-    const b = ['add','subtract','multiply'].includes(op) ? parseMatrix($('matrix-b').value,'B') : null;
-    result.textContent = calculateMatrix(a,b,op).map(row=>row.map(([n,d])=>d===1n ? String(n) : n+'/'+d).join('  ')).join('\n');
+    const bText = $('matrix-b').value;
+    if (op==='auto') {
+      result.textContent = matrixReport(a,bText);
+      return;
+    }
+    const b = ['add','subtract','multiply'].includes(op) ? parseMatrix(bText,'B') : null;
+    result.textContent = formatMatrix(calculateMatrix(a,b,op));
   } catch (error) {
     result.textContent = error.message;
   }

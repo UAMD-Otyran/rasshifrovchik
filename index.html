@@ -2,7 +2,34 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; media-src blob:; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; media-src blob:; worker-src blob:; connect-src https://api.country.is; object-src 'none'; base-uri 'none'; form-action 'none'">
+<script>
+// Start the country lookup while the page and its bundled decoders are loading.
+const browserLanguage = (navigator.languages?.length ? navigator.languages : [navigator.language])
+  .map(tag => tag?.toLowerCase().split('-')[0])
+  .find(code => ['uk','ru','en'].includes(code)) || 'en';
+
+async function lookupLanguage() {
+  if (!/^https?:$/.test(location.protocol)) return browserLanguage;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1800);
+  try {
+    const response = await fetch('https://api.country.is/', {
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal
+    });
+    if (response.ok) {
+      const {country} = await response.json();
+      if (/^[A-Z]{2}$/.test(country)) return country === 'UA' ? 'uk' : country === 'RU' ? 'ru' : 'en';
+    }
+  } catch {
+    // Offline, unavailable or blocked country lookup.
+  } finally {
+    clearTimeout(timeout);
+  }
+  return browserLanguage;
+}
+const pageLanguage = lookupLanguage();
+</script>
 <title>Рафиончик</title>
 <style>
 /* GL-DancingMen. Copyright 2007–2009 Das Ende der Wildnis and 2008–2023 Gutenberg Labo.
@@ -26,7 +53,7 @@
 .capture-player{display:block;max-width:100%;max-height:65vh;background:#111;border-radius:8px;margin-block:12px}#listen-spectrum{width:100%;height:auto;background:#111;margin-block:12px}#listen-level{width:min(100%,300px)}
 .result-link{color:var(--accent)}
 </style>
-<main id="drop">
+<main id="drop" hidden>
 <header>
 <h1>Расшифровчик</h1><p>Вставь подсказку или перетащи файл. Подходящие декодеры запустятся автоматически.</p>
 <p id="file-status" class="file-status" role="alert" hidden></p>
@@ -15577,6 +15604,450 @@ self.onmessage = async ({data:{id,file}}) => {
 };
 </script>
 <script>
+pageLanguage.then(function initializeDecoder(uiLanguage) {
+const messages = {
+  "Расшифровчик": ["Розшифровувач","Decoder"],
+  "Вставь подсказку или перетащи файл. Подходящие декодеры запустятся автоматически.": ["Встав підказку або перетягни файл. Відповідні декодери запустяться автоматично.","Paste a clue or drop a file. Matching decoders will run automatically."],
+  "Текст": ["Текст","Text"],
+  "Картинка и видео": ["Зображення та відео","Images and video"],
+  "Звук": ["Звук","Audio"],
+  "Захват видео и звука": ["Захоплення відео та звуку","Screen and audio capture"],
+  "Архивы": ["Архіви","Archives"],
+  "Файлы": ["Файли","Files"],
+  "Текст подсказки": ["Текст підказки","Clue text"],
+  "Не знаешь шифр? Вставь подсказку или выбери пример ниже.": ["Не знаєш шифру? Встав підказку або вибери приклад нижче.","Unsure which cipher it is? Paste the clue or choose an example below."],
+  "Расшифровать": ["Розшифрувати","Decode"],
+  "Очистить": ["Очистити","Clear"],
+  "Ключ": ["Ключ","Key"],
+  "Примеры": ["Приклади","Examples"],
+  "Двоичный": ["Двійковий","Binary"],
+  "Морзе": ["Морзе","Morse"],
+  "Виженер": ["Віженер","Vigenère"],
+  "Матрицы": ["Матриці","Matrices"],
+  "Золотой жук": ["Золотий жук","The Gold-Bug"],
+  "Пляшущие человечки": ["Танцюючі чоловічки","Dancing Men"],
+  "Выбирай фигуры по позам. Флажок в руке обозначает конец слова.": ["Вибирай фігурки за позами. Прапорець у руці позначає кінець слова.","Select figures by pose. A flag marks the end of a word."],
+  "С флажком": ["З прапорцем","With flag"],
+  "Убрать последнего": ["Прибрати останнього","Remove last figure"],
+  "Пример с человечками": ["Приклад із чоловічками","Dancing Men example"],
+  "Вводи числа через пробел, строки с новой строки. В общем поле две матрицы разделяй пустой строкой.": ["Розділяй числа пробілами, а рядки вводь з нового рядка. У спільному полі розділяй матриці порожнім рядком.","Separate numbers with spaces and put each row on a new line. In the main text box, leave a blank line between matrices."],
+  "Матрица A": ["Матриця A","Matrix A"],
+  "Матрица B": ["Матриця B","Matrix B"],
+  "Операция": ["Операція","Operation"],
+  "Все подходящие операции": ["Усі доступні операції","All applicable operations"],
+  "Транспонировать A": ["Транспонувати A","Transpose A"],
+  "Определитель A": ["Визначник A","Determinant of A"],
+  "Ранг A": ["Ранг A","Rank of A"],
+  "Обратная к A": ["Обернена до A","Inverse of A"],
+  "Вычислить": ["Обчислити","Calculate"],
+  "Пример": ["Приклад","Example"],
+  "Проверить во всех дешифраторах": ["Перевірити в усіх декодерах","Try all decoders"],
+  "Ноты": ["Ноти","Musical notes"],
+  "Нажми на линию или промежуток нотного стана, чтобы добавить ноту справа. Можно также набрать ноты кнопками.": ["Натисни на лінійку нотного стану або проміжок між лінійками, щоб додати ноту праворуч. Можна також вводити ноти кнопками.","Click a line or space on the staff to add a note on the right. You can also use the note buttons."],
+  "Знак": ["Знак","Accidental"],
+  "Без знака": ["Без знака","None"],
+  "Диез ♯": ["Дієз ♯","Sharp ♯"],
+  "Бемоль ♭": ["Бемоль ♭","Flat ♭"],
+  "Октава для кнопок": ["Октава для кнопок","Octave for note buttons"],
+  "Убрать последнюю": ["Прибрати останню","Remove last note"],
+  "Здесь появится запись нот.": ["Тут з’явиться нотний запис.","Your notes will appear here."],
+  "Семафор, резисторы и шифры с ключом": ["Семафор, резистори та шифри з ключем","Semaphore, resistors and keyed ciphers"],
+  "Семафор вводи парами стрелок, как видишь флажки перед собой. Косая черта отделяет слова. Для резисторов вводи цвета полос по порядку.": ["Вводь семафор парами стрілок так, як бачиш прапорці перед собою. Розділяй слова скісною рискою. Для резисторів вводь кольори смуг по черзі.","Enter semaphore as pairs of arrows matching the flags you see. Separate words with a slash. For resistors, enter the band colours in order."],
+  "Для ADFGX, ADFGVX и шифра нигилистов укажи в поле «Ключ» сначала ключ таблицы, затем через / второй ключ. Для стандартной таблицы оставь левую часть пустой.": ["Для ADFGX, ADFGVX і шифру нігілістів введи в поле «Ключ» спершу ключ таблиці, потім через / другий ключ. Для стандартної таблиці залиш ліву частину порожньою.","For ADFGX, ADFGVX and the Nihilist cipher, enter the square key in the Key field, followed by / and the second key. Leave the first part blank for the standard square."],
+  "Семафор": ["Семафор","Semaphore"],
+  "Резистор": ["Резистор","Resistor"],
+  "Нигилист": ["Нігіліст","Nihilist"],
+  "Шифр масонов (Pigpen)": ["Масонський шифр (Pigpen)","Pigpen cipher"],
+  "Нажимай на значки, чтобы ввести шифр. Результат появится среди расшифровок. Используется классическая таблица A–Z.": ["Натискай на символи, щоб ввести шифр. Результат з’явиться серед розшифровок. Використовується класична таблиця A–Z.","Click symbols to enter the cipher. The decoded text will appear in the results. This tool uses the classic A–Z grid."],
+  "Пробел между словами": ["Пробіл між словами","Word space"],
+  "Пример Pigpen": ["Приклад Pigpen","Pigpen example"],
+  "Что пробует дешифратор": ["Що перевіряє декодер","What the decoder tries"],
+  "Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», пляшущих человечков, семафор, ноты, цветовые полосы резисторов, ADFGX, ADFGVX, шифр нигилистов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, числовые матрицы, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.": ["Двійковий та вісімковий коди, ASCII, HEX, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стуку, фонетичний алфавіт НАТО, шифри Бекона, Брайля, Полібія, масонський шифр, «Золотий жук», танцюючі чоловічки, семафор, ноти, кольорові смуги резисторів, ADFGX, ADFGVX, шифр нігілістів, номери літер, телефонна клавіатура, розкладка, шифр Цезаря, ROT47, Атбаш, перестановки, числові матриці, акровірш, шифри Віженера, Бофора та XOR. Набір варіантів залежить від формату вхідних даних.","Binary, ASCII, hex, octal, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Morse, tap code, NATO phonetic alphabet, Bacon, Braille, Polybius, Pigpen, The Gold-Bug, Dancing Men, semaphore, notes, resistor bands, ADFGX, ADFGVX, Nihilist, letter numbers, phone keypad, keyboard layouts, Caesar, ROT47, Atbash, transpositions, numeric matrices, acrostics, Vigenère, Beaufort and XOR. The input format determines which methods run."],
+  "Результаты появятся здесь.": ["Тут з’являться результати.","Results will appear here."],
+  "Выбери кадр, чтобы осветлить его, отразить или проверить QR.": ["Вибери кадр, щоб освітлити його, віддзеркалити або перевірити QR-код.","Select a frame to brighten it, flip it or scan for a QR code."],
+  "Загрузи изображение или видео": ["Завантаж зображення або відео","Load an image or video"],
+  "Время, с": ["Час, с","Time, s"],
+  "Перейти к кадру": ["Перейти до кадру","Go to frame"],
+  "−0,04 с": ["−0,04 с","−0.04 s"],
+  "+0,04 с": ["+0,04 с","+0.04 s"],
+  "Взять текущий кадр": ["Взяти поточний кадр","Use current frame"],
+  "Анализ звука видео": ["Аналіз звуку відео","Analyse video audio"],
+  "Видео задом наперёд": ["Відео у зворотному напрямку","Play video backwards"],
+  "Записать обратное видео": ["Записати зворотне відео","Record reversed video"],
+  "Морзе из звука в текст": ["Морзе зі звуку в текст","Morse audio to text"],
+  "Выбери участок с сигналом. Результат появится точками и тире.": ["Вибери ділянку із сигналом. Результат з’явиться у вигляді крапок і тире.","Select a section containing the signal. The result will appear as dots and dashes."],
+  "От, с": ["Від, с","From, s"],
+  "Тон, Гц": ["Тон, Гц","Tone, Hz"],
+  "Точка, мс": ["Крапка, мс","Dot, ms"],
+  "Порог": ["Поріг","Threshold"],
+  "Получить точки и тире": ["Отримати крапки й тире","Extract dots and dashes"],
+  "Расшифровать буквы": ["Розшифрувати літери","Decode letters"],
+  "Время в оригинале": ["Час в оригіналі","Time in original"],
+  "Сохранить обратное видео": ["Зберегти зворотне відео","Save reversed video"],
+  "Выбери картинку или видео. QR-код проверяется в изображении и выбранном кадре.": ["Вибери зображення або відео. Пошук QR-коду працює на зображенні або вибраному кадрі.","Choose an image or video to scan the image or selected frame for a QR code."],
+  "Изображение": ["Зображення","Image"],
+  "Зеркало ↔": ["Віддзеркалити ↔","Flip ↔"],
+  "Зеркало ↕": ["Віддзеркалити ↕","Flip ↕"],
+  "Повернуть на 90°": ["Повернути на 90°","Rotate 90°"],
+  "Сбросить настройки": ["Скинути налаштування","Reset settings"],
+  "Канал": ["Канал","Channel"],
+  "Цвет": ["Колір","Colour"],
+  "Оттенки серого": ["Відтінки сірого","Greyscale"],
+  "Красный": ["Червоний","Red"],
+  "Зелёный": ["Зелений","Green"],
+  "Синий": ["Синій","Blue"],
+  "Прозрачность": ["Прозорість","Alpha"],
+  "Младший бит R": ["Молодший біт R","Least significant bit of R"],
+  "Младший бит G": ["Молодший біт G","Least significant bit of G"],
+  "Младший бит B": ["Молодший біт B","Least significant bit of B"],
+  "Чёрно-белый порог": ["Чорно-білий поріг","Black-and-white threshold"],
+  "Инверсия": ["Інверсія","Invert"],
+  "Только вокруг точки": ["Лише навколо точки","Only around selected point"],
+  "Яркость": ["Яскравість","Brightness"],
+  "Контраст": ["Контраст","Contrast"],
+  "Гамма": ["Гама","Gamma"],
+  "Насыщенность": ["Насиченість","Saturation"],
+  "Радиус области": ["Радіус ділянки","Selection radius"],
+  "Нажми на изображение, чтобы узнать координаты и цвет пикселя.": ["Натисни на зображення, щоб дізнатися координати та колір пікселя.","Click the image to inspect pixel coordinates and colour."],
+  "Вписать": ["Вмістити","Fit"],
+  "Сохранить PNG": ["Зберегти PNG","Save PNG"],
+  "Проверить QR": ["Перевірити QR","Scan QR code"],
+  "Проверить текст QR": ["Перевірити текст QR","Decode QR text"],
+  "Звук и спектрограмма": ["Звук і спектрограма","Audio and spectrogram"],
+  "Загрузи аудио": ["Завантаж аудіо","Load audio"],
+  "Смешанный": ["Змішаний","Mixed"],
+  "Левый": ["Лівий","Left"],
+  "Правый": ["Правий","Right"],
+  "Разность (L − R)": ["Різниця (L − R)","Difference (L − R)"],
+  "Окно FFT": ["Вікно FFT","FFT window"],
+  "Верхняя частота, Гц": ["Верхня частота, Гц","Upper frequency, Hz"],
+  "Усиление, дБ": ["Підсилення, дБ","Gain, dB"],
+  "До, с": ["До, с","To, s"],
+  "Построить": ["Побудувати","Plot"],
+  "Проиграть задом наперёд": ["Відтворити у зворотному напрямку","Play backwards"],
+  "Загрузи аудио. Спектрограмма покажет, как меняются частоты со временем.": ["Завантаж аудіо. Спектрограма покаже, як частоти змінюються з часом.","Load audio to see how its frequencies change over time."],
+  "Нажми на спектрограмму, чтобы узнать время и частоту.": ["Натисни на спектрограму, щоб дізнатися час і частоту.","Click the spectrogram to inspect time and frequency."],
+  "Начать отсюда": ["Почати звідси","Start here"],
+  "Двоичный звук (FSK)": ["Двійковий звук (FSK)","Binary audio (FSK)"],
+  "Укажи частоты для 0 и 1 и скорость в битах в секунду. Поставь «От» на начало первого бита.": ["Вкажи частоти для 0 та 1 і швидкість у бітах за секунду. Встанови «Від» на початок першого біта.","Enter the frequencies for 0 and 1 and the bit rate. Set From to the start of the first bit."],
+  "Тон 0, Гц": ["Тон 0, Гц","Tone 0, Hz"],
+  "Тон 1, Гц": ["Тон 1, Гц","Tone 1, Hz"],
+  "Бит/с": ["Біт/с","Bits/s"],
+  "Считать биты": ["Зчитати біти","Read bits"],
+  "Проверить биты в тексте": ["Перевірити біти в текстовому декодері","Send bits to text decoder"],
+  "Нажми «Начать захват» и выбери вкладку, окно или экран.": ["Натисни «Почати захоплення» й вибери вкладку, вікно або екран.","Click Start capture and choose a tab, window or screen."],
+  "Начать захват": ["Почати захоплення","Start capture"],
+  "Остановить": ["Зупинити","Stop"],
+  "Пауза": ["Пауза","Pause"],
+  "Открыть кадр в редакторе": ["Відкрити кадр у редакторі","Open frame in editor"],
+  "Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до двух минут.": ["Увімкни передачу звуку. Якщо браузер підтримує вибране джерело, відразу почнеться запис тривалістю до двох хвилин.","Enable audio sharing. If your browser supports the selected source, recording will start immediately and run for up to two minutes."],
+  "Начать фрагмент": ["Почати фрагмент","Start clip"],
+  "Сразу в анализ Морзе": ["Одразу до аналізу Морзе","Analyse clip as Morse"],
+  "Скачать запись": ["Завантажити запис","Download recording"],
+  "Открой архив, чтобы посмотреть список файлов и выбрать нужный.": ["Відкрий архів, щоб переглянути список файлів і вибрати потрібний.","Open an archive to browse its files and choose one."],
+  "Выбери архив": ["Вибери архів","Choose archive"],
+  "К родительскому архиву": ["До батьківського архіву","Back to parent archive"],
+  "Пароль": ["Пароль","Password"],
+  "Показать файлы": ["Показати файли","List files"],
+  "Собрать ZIP без пароля": ["Створити ZIP без пароля","Create ZIP without password"],
+  "Отменить": ["Скасувати","Cancel"],
+  "До 200 МБ на архив и на его содержимое после распаковки.": ["До 200 МБ на архів і на його вміст після розпакування.","The archive and its extracted contents are each limited to 200 MB."],
+  "Сохранить ZIP": ["Зберегти ZIP","Save ZIP"],
+  "Просмотр файла": ["Перегляд файлу","File viewer"],
+  "Открой отдельный файл, чтобы посмотреть его содержимое или байты.": ["Відкрий окремий файл, щоб переглянути його вміст або байти.","Open a file to inspect its contents or raw bytes."],
+  "Выбери файл": ["Вибери файл","Choose file"],
+  "Вид": ["Вигляд","View"],
+  "Читаемые строки": ["Читабельні рядки","Readable strings"],
+  "Смещение, байт": ["Зміщення, байт","Offset, bytes"],
+  "Следующий блок": ["Наступний блок","Next block"],
+  "Проверить в тексте": ["Перевірити в текстовому декодері","Send to text decoder"],
+  "Фоновая проверка файлов": ["Фонова перевірка файлів","Background file scan"],
+  "Локально проверяются тестовая сигнатура EICAR и признаки исполняемых файлов. Для проверки архивного файла после распаковки открой его из списка.": ["Локально перевіряються тестова сигнатура EICAR та ознаки виконуваних файлів. Щоб перевірити файл з архіву, відкрий його зі списку після розпакування.","Files are scanned locally for the EICAR test signature and signs of executable content. To scan an archived file, open it from the list after extraction."],
+  "До 200 МБ на файл. Файлы, записи и пароли обрабатываются на устройстве.": ["До 200 МБ на файл. Файли, записи та паролі обробляються на пристрої.","Up to 200 MB per file. Files, recordings and passwords are processed on your device."],
+  "Инструменты": ["Інструменти","Tools"],
+  "Например, 01001000 01001001": ["Наприклад, 01001000 01001001","For example, 01001000 01001001"],
+  "Для Виженера, XOR…": ["Для Віженера, XOR…","For Vigenère, XOR…"],
+  "Введённые позы": ["Введені пози","Entered poses"],
+  "Нотный стан в скрипичном ключе": ["Нотний стан зі скрипковим ключем","Treble clef staff"],
+  "Видео": ["Відео","Video"],
+  "Назад на 0,04 секунды": ["Назад на 0,04 секунди","Back 0.04 seconds"],
+  "Вперёд на 0,04 секунды": ["Уперед на 0,04 секунди","Forward 0.04 seconds"],
+  "Авто": ["Авто","Auto"],
+  "Морзе текстом": ["Морзе текстом","Morse as text"],
+  "Запись обратного видео": ["Запис зворотного відео","Reversed video recording"],
+  "Масштаб изображения": ["Масштаб зображення","Image zoom"],
+  "Уменьшить изображение": ["Зменшити зображення","Zoom out"],
+  "Масштаб относительно вписанного изображения": ["Масштаб відносно вписаного зображення","Zoom relative to fit"],
+  "Увеличить изображение": ["Збільшити зображення","Zoom in"],
+  "Изображение. Нажми или используй стрелки для выбора точки": ["Зображення. Натисни або скористайся стрілками, щоб вибрати точку","Image. Click or use the arrow keys to select a point"],
+  "Спектрограмма. Время по горизонтали, частота по вертикали": ["Спектрограма. Час по горизонталі, частота по вертикалі","Spectrogram. Time on the horizontal axis, frequency on the vertical axis"],
+  "Захваченное видео": ["Захоплене відео","Captured video"],
+  "Уровень звука": ["Рівень звуку","Audio level"],
+  "Спектрограмма в реальном времени": ["Спектрограма в реальному часі","Live spectrogram"],
+  "Если архив запаролен": ["Якщо архів захищено паролем","For password-protected archives"],
+  "Файлы архива": ["Файли архіву","Archive files"],
+  "Алфавит": ["Алфавіт","Alphabet"],
+  "Дополнение": ["Доповнення","Padding"],
+  "Переполнение ASCII85": ["Переповнення ASCII85","ASCII85 overflow"],
+  "Символ вне ASCII85": ["Символ поза ASCII85","Invalid ASCII85 character"],
+  "Неполная группа ASCII85": ["Неповна група ASCII85","Incomplete ASCII85 group"],
+  "Вставить знак ": ["Вставити знак ","Insert symbol "],
+  "ГОм": ["ГОм","GΩ"],
+  "МОм": ["МОм","MΩ"],
+  "кОм": ["кОм","kΩ"],
+  "Ом": ["Ом","Ω"],
+  "Ноты · буквенная запись": ["Ноти · літерний запис","Notes · letter notation"],
+  "Ноты · ступени до–си": ["Ноти · ступені до–сі","Notes · scale degrees"],
+  "Ноты · названия": ["Ноти · назви","Notes · names"],
+  "Матрицы · ": ["Матриці · ","Matrices · "],
+  "Шифр масонов · Pigpen": ["Масонський шифр · Pigpen","Pigpen cipher"],
+  " → XOR с ключом": [" → XOR із ключем"," → keyed XOR"],
+  "Шифр «Золотой жук»": ["Шифр «Золотий жук»","The Gold-Bug cipher"],
+  "Флажковый семафор": ["Прапорцевий семафор","Flag semaphore"],
+  "Цветовой код резистора": ["Колірний код резистора","Resistor colour code"],
+  "Шифр нигилистов": ["Шифр нігілістів","Nihilist cipher"],
+  "Двоичный · ": ["Двійковий · ","Binary · "],
+  " бит": [" біт"," bits"],
+  "Двоичный · биты в обратном порядке · ": ["Двійковий · зворотний порядок бітів · ","Binary · reversed bits · "],
+  "Двоичное число → десятичное": ["Двійкове число → десяткове","Binary number → decimal"],
+  "Двоичная сетка": ["Двійкова сітка","Binary grid"],
+  "Бэкон": ["Бекон","Bacon"],
+  "Бэкон · регистр": ["Бекон · регістр","Bacon · letter case"],
+  " букв": [" літер"," letters"],
+  " · инверсия": [" · інверсія"," · inverted"],
+  "Десятичный ASCII": ["Десятковий ASCII","Decimal ASCII"],
+  "Десятичные коды Unicode": ["Десяткові коди Unicode","Decimal Unicode code points"],
+  "Восьмеричный": ["Вісімковий","Octal"],
+  "Десятичный ASCII · группы по ": ["Десятковий ASCII · групи по ","Decimal ASCII · groups of "],
+  "Номера букв · ": ["Номери літер · ","Letter numbers · "],
+  "Полибий · ": ["Полібій · ","Polybius · "],
+  " · столбец/строка": [" · стовпець/рядок"," · column/row"],
+  "Телефонная клавиатура": ["Телефонна клавіатура","Phone keypad"],
+  "URL-кодирование": ["URL-кодування","URL encoding"],
+  "URL-форма (+ как пробел)": ["URL-форма (+ як пробіл)","URL form (+ as space)"],
+  "HTML-сущности": ["HTML-сутності","HTML entities"],
+  "Unicode-экранирование": ["Екранування Unicode","Unicode escapes"],
+  "Морзе · латиница": ["Морзе · латиниця","Morse · Latin"],
+  "Морзе · кириллица": ["Морзе · кирилиця","Morse · Cyrillic"],
+  "Код стука": ["Код стуку","Tap code"],
+  "Фонетический алфавит НАТО": ["Фонетичний алфавіт НАТО","NATO phonetic alphabet"],
+  "латиница": ["латиниця","Latin"],
+  "кириллица": ["кирилиця","Cyrillic"],
+  "Брайль": ["Брайль","Braille"],
+  "точки 1–6": ["крапки 1–6","dots 1–6"],
+  "по строкам": ["за рядками","row order"],
+  "Двоичный Брайль · ": ["Двійковий Брайль · ","Binary Braille · "],
+  "Раскладка": ["Розкладка","Keyboard layout"],
+  "Атбаш · ": ["Атбаш · ","Atbash · "],
+  "Цезарь · все сдвиги · ": ["Цезар · усі зсуви · ","Caesar · all shifts · "],
+  "Виженер · расшифровка": ["Віженер · розшифрування","Vigenère · decrypt"],
+  "Виженер · обратное направление": ["Віженер · зворотний напрямок","Vigenère · reverse direction"],
+  "Бофор": ["Бофор","Beaufort"],
+  "Задом наперёд": ["У зворотному порядку","Reversed"],
+  "Нечётные позиции": ["Непарні позиції","Odd positions"],
+  "Чётные позиции": ["Парні позиції","Even positions"],
+  "строк": ["рядків","of lines"],
+  "слов": ["слів","of words"],
+  "Первые буквы ": ["Перші літери ","First letters "],
+  "Последние буквы ": ["Останні літери ","Last letters "],
+  "Только заглавные": ["Лише великі літери","Uppercase only"],
+  "Таблица · ": ["Таблиця · ","Table · "],
+  " столбцов": [" стовпців"," columns"],
+  "Рельсовая изгородь · ": ["Шифр рейкової огорожі · ","Rail fence · "],
+  "Знаменатель не может быть нулём.": ["Знаменник не може дорівнювати нулю.","The denominator cannot be zero."],
+  "Матрица ": ["Матриця ","Matrix "],
+  " должна быть прямоугольной, до 12 × 12.": [" має бути прямокутною, до 12 × 12."," must be rectangular and at most 12 × 12."],
+  "Проверь числа в матрице ": ["Перевір числа в матриці ","Check the numbers in matrix "],
+  "Число столбцов A должно совпадать с числом строк B.": ["Кількість стовпців A має дорівнювати кількості рядків B.","The column count of A must match the row count of B."],
+  "У матриц A и B должен быть одинаковый размер.": ["Матриці A і B повинні мати однакові розміри.","Matrices A and B must have the same dimensions."],
+  "Для этой операции нужна квадратная матрица A.": ["Для цієї операції потрібна квадратна матриця A.","This operation requires a square matrix A."],
+  "Обратной матрицы нет. Определитель равен нулю.": ["Оберненої матриці немає. Визначник дорівнює нулю.","No inverse exists. The determinant is zero."],
+  "Транспонированная A": ["Транспонована A","Transpose of A"],
+  "Матрицы A и B": ["Матриці A і B","Matrices A and B"],
+  "Размеры не подходят для сложения, вычитания или умножения A × B.": ["Розміри не підходять для додавання, віднімання чи множення A × B.","The dimensions do not allow addition, subtraction or multiplication A × B."],
+  "Можно добавить до 160 нот. Удали последнюю или очисти стан.": ["Можна додати до 160 нот. Видали останню або очисть стан.","The limit is 160 notes. Remove the last note or clear the staff."],
+  "Поза ": ["Поза ","Pose "],
+  "Возможный ID видео YouTube": ["Можливий ідентифікатор відео YouTube","Possible YouTube video ID"],
+  "Проверить на YouTube": ["Перевірити на YouTube","Check on YouTube"],
+  "Копировать": ["Копіювати","Copy"],
+  "Скопировано": ["Скопійовано","Copied"],
+  "Выделено · Ctrl+C": ["Виділено · Ctrl+C","Selected · Ctrl+C"],
+  "Проверить дальше": ["Перевірити далі","Decode this result"],
+  "Вариантов: ": ["Варіантів: ","Candidates: "],
+  ". Сверь их с подсказками загадки.": [". Зістав їх із підказками загадки.",". Compare them with the clues."],
+  "Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.": ["Варіантів поки немає. Перевір роздільники або вкажи ключ.","No matches yet. Check the separators or enter a key."],
+  "Выбери точку на изображении, чтобы применить настройки вокруг неё.": ["Вибери точку на зображенні, щоб застосувати налаштування навколо неї.","Select a point to apply settings around it."],
+  "QR не найден. Попробуй кадр, на котором код целиком виден и находится в фокусе.": ["QR-коду не знайдено. Спробуй чіткий кадр, де видно весь код.","No QR code found. Try a sharp frame showing the entire code."],
+  "Не удалось проверить QR на этом кадре.": ["Не вдалося перевірити QR-код у цьому кадрі.","Could not scan this frame for a QR code."],
+  " с": [" с"," s"],
+  "Обработка изображения": ["Обробка зображення","Image processing"],
+  "Кадр": ["Кадр","Frame"],
+  " · обработка в ": [" · обробка в "," · processing at "],
+  "Читаю видео…": ["Читаю відео…","Reading video…"],
+  "Читаю изображение…": ["Читаю зображення…","Reading image…"],
+  "Браузер не смог прочитать изображение.": ["Браузер не зміг прочитати зображення.","The browser could not read the image."],
+  "Остановить обратное видео": ["Зупинити зворотне відео","Stop reversed video"],
+  "Завершить запись": ["Завершити запис","Finish recording"],
+  "Запись отменена.": ["Запис скасовано.","Recording cancelled."],
+  "Видео и звук идут задом наперёд.": ["Відео та звук відтворюються у зворотному напрямку.","Video and audio are playing backwards."],
+  "Подожди, пока браузер определит длительность видео.": ["Зачекай, доки браузер визначить тривалість відео.","Wait for the browser to determine the video duration."],
+  "Готовлю обратное воспроизведение…": ["Готую зворотне відтворення…","Preparing reverse playback…"],
+  "Готовлю запись видео…": ["Готую запис відео…","Preparing video recording…"],
+  "Браузер не смог перейти к последнему кадру.": ["Браузер не зміг перейти до останнього кадру.","The browser could not seek to the last frame."],
+  "Не удалось начать запись обратного видео.": ["Не вдалося почати запис зворотного відео.","Could not start recording reversed video."],
+  "Кадры идут в обратном порядке.": ["Кадри відтворюються у зворотному порядку.","Frames are playing in reverse order."],
+  "Видео не открывается в этом браузере. Попробуй MP4 (H.264) или WebM.": ["Відео не відкривається в цьому браузері. Спробуй MP4 (H.264) або WebM.","This browser cannot open the video. Try MP4 (H.264) or WebM."],
+  "Кадр ещё не загрузился. Попробуй снова.": ["Кадр ще не завантажився. Спробуй знову.","The frame has not loaded yet. Try again."],
+  "Не удалось сохранить PNG.": ["Не вдалося зберегти PNG.","Could not save the PNG."],
+  "В этом браузере недоступна обработка звука.": ["Цей браузер не підтримує обробку звуку.","Audio processing is unavailable in this browser."],
+  "Запись слишком длинная для анализа в памяти браузера.": ["Запис задовгий для обробки в пам’яті браузера.","The recording is too long to analyse in browser memory."],
+  "Читаю аудио…": ["Читаю аудіо…","Reading audio…"],
+  "Не удалось обработать аудио. Попробуй WAV, MP3 или OGG.": ["Не вдалося обробити аудіо. Спробуй WAV, MP3 або OGG.","Could not process audio. Try WAV, MP3 or OGG."],
+  "Выбери интервал внутри записи.": ["Вибери інтервал у межах запису.","Select a range within the recording."],
+  "Строю спектрограмму…": ["Будую спектрограму…","Plotting spectrogram…"],
+  " Гц": [" Гц"," Hz"],
+  " с · ": [" с · "," s · "],
+  " Гц · каналов: ": [" Гц · каналів: "," Hz · channels: "],
+  "Проверить ": ["Перевірити ","Check "],
+  "Возможные сигналы · ": ["Можливі сигнали · ","Possible signals · "],
+  "Уверенных совпадений с DTMF или Морзе нет.": ["Чітких збігів із DTMF чи Морзе немає.","No confident DTMF or Morse matches."],
+  " Автопоиск тонов ограничен первыми 120 с выбранного интервала.": [" Автопошук тонів обмежено першими 120 с вибраного інтервалу."," Tone detection covers the first 120 s of the selected range."],
+  " с · ≈ ": [" с · ≈ "," s · ≈ "],
+  "Для этой скорости тоны слишком близки. Проверь частоты и бит/с.": ["Для цієї швидкості тони надто близькі. Перевір частоти та бітову швидкість.","The tones are too close for this bit rate. Check the frequencies and bit rate."],
+  "Выбери интервал и две разные частоты ниже ": ["Вибери інтервал і дві різні частоти нижче ","Choose a range and two different frequencies below "],
+  " Гц.": [" Гц."," Hz."],
+  "Интервал короче одного бита.": ["Інтервал коротший за один біт.","The range is shorter than one bit."],
+  "Битов: ": ["Бітів: ","Bits: "],
+  " · «?» — неуверенных: ": [" · непевні біти (?): "," · uncertain bits (?): "],
+  " · обработано начало интервала.": [" · оброблено початок інтервалу."," · processed the start of the range."],
+  "Остановить обратное воспроизведение": ["Зупинити зворотне відтворення","Stop reverse playback"],
+  "Звук играет задом наперёд.": ["Звук відтворюється у зворотному напрямку.","Audio is playing backwards."],
+  "Не удалось запустить обратный звук в этом браузере.": ["У цьому браузері не вдалося запустити зворотний звук.","Could not start reverse audio in this browser."],
+  "Ищу тон и измеряю длительность сигналов…": ["Шукаю тон і вимірюю тривалість сигналів…","Finding the tone and measuring signal durations…"],
+  "Последовательность сигналов не выделилась. Попробуй указать частоту тона, длительность точки или изменить порог.": ["Не вдалося виділити послідовність сигналів. Вкажи частоту тону, тривалість крапки або зміни поріг.","Could not isolate a signal sequence. Set the tone frequency or dot duration, or adjust the threshold."],
+  "Тон ≈ ": ["Тон ≈ ","Tone ≈ "],
+  " Гц · точка ≈ ": [" Гц · крапка ≈ "," Hz · dot ≈ "],
+  " мс": [" мс"," ms"],
+  " · проверены первые 120 с выбранного участка": [" · перевірено перші 120 с вибраної ділянки"," · checked the first 120 s of the selection"],
+  " · возможны ошибки": [" · можливі помилки"," · possible errors"],
+  "Браузер не смог прочитать звуковую дорожку.": ["Браузер не зміг прочитати звукову доріжку.","The browser could not read the audio track."],
+  "Не удалось сохранить запись.": ["Не вдалося зберегти запис.","Could not save the recording."],
+  "Браузер записал файл в неподдерживаемом формате.": ["Браузер записав файл у непідтримуваному форматі.","The browser recorded a file in an unsupported format."],
+  "Запись превысила 200 МБ. Попробуй записать более короткий фрагмент.": ["Запис перевищив 200 МБ. Спробуй записати коротший фрагмент.","The recording exceeded 200 MB. Try a shorter clip."],
+  "Этот браузер не умеет записывать кадры из плеера.": ["Цей браузер не підтримує запис кадрів із програвача.","This browser cannot record frames from the player."],
+  "Не удалось подготовить кадры для записи.": ["Не вдалося підготувати кадри до запису.","Could not prepare frames for recording."],
+  "Не удалось захватить кадры для записи.": ["Не вдалося захопити кадри для запису.","Could not capture frames for recording."],
+  "Идёт запись · ": ["Триває запис · ","Recording · "],
+  "Сохраняю обратное видео…": ["Зберігаю зворотне відео…","Saving reversed video…"],
+  "Достигнут лимит 200 МБ. ": ["Досягнуто ліміту 200 МБ. ","The 200 MB limit was reached. "],
+  "Обратное видео готово.": ["Зворотне відео готове.","Reversed video is ready."],
+  "Не удалось сохранить обратное видео.": ["Не вдалося зберегти зворотне відео.","Could not save reversed video."],
+  "Архив или его содержимое превышает 200 МБ.": ["Архів або його вміст перевищує 200 МБ.","The archive or its contents exceed 200 MB."],
+  "Эта разновидность архива или метод сжатия не поддерживается.": ["Цей різновид архіву або метод стиснення не підтримується.","This archive variant or compression method is unsupported."],
+  "Защищённый ZIP можно просмотреть списком. Открытие его зашифрованных файлов пока недоступно.": ["Можна переглянути список файлів захищеного ZIP. Відкриття зашифрованих файлів поки недоступне.","You can list the contents of a protected ZIP. Opening encrypted entries is currently unavailable."],
+  "Поддерживаются архивы из одного файла.": ["Підтримуються лише однотомні архіви.","Only single-volume archives are supported."],
+  "В архиве больше 2000 записей.": ["В архіві понад 2000 записів.","The archive contains more than 2,000 entries."],
+  "Не удалось извлечь файл из архива.": ["Не вдалося видобути файл з архіву.","Could not extract the file from the archive."],
+  "В архиве нет файлов для ZIP.": ["В архіві немає файлів для ZIP.","The archive has no files to add to the ZIP."],
+  "В архиве есть небезопасные или совпадающие пути. ZIP не собран.": ["В архіві є небезпечні або повторювані шляхи. ZIP не створено.","The archive contains unsafe or duplicate paths. ZIP creation stopped."],
+  "Готовый ZIP превышает 200 МБ.": ["Створений ZIP перевищує 200 МБ.","The resulting ZIP exceeds 200 MB."],
+  "Для этого архива нужен пароль.": ["Для цього архіву потрібен пароль.","This archive requires a password."],
+  "Неверный пароль.": ["Неправильний пароль.","Incorrect password."],
+  "Архив повреждён или пароль неверный.": ["Архів пошкоджено або пароль неправильний.","The archive is damaged or the password is incorrect."],
+  "Браузеру не хватило памяти для распаковки.": ["Браузеру забракло пам’яті для розпакування.","The browser ran out of memory while extracting files."],
+  "Вложенный архив превышает лимит глубины или общий лимит 200 МБ.": ["Вкладений архів перевищує допустиму глибину або загальний ліміт 200 МБ.","The nested archive exceeds the nesting limit or the total 200 MB limit."],
+  " МБ.": [" МБ."," MB."],
+  " Введи пароль для защищённого RAR.": [" Введи пароль для захищеного RAR."," Enter the password for the protected RAR."],
+  "С паролем · ": ["З паролем · ","Password-protected · "],
+  " Б": [" Б"," B"],
+  "Открыть": ["Відкрити","Open"],
+  "Открыть ": ["Відкрити ","Open "],
+  " · только список": [" · лише список"," · list only"],
+  "Файлов в архиве: ": ["Файлів в архіві: ","Files in archive: "],
+  " · можно открыть: ": [" · можна відкрити: "," · available to open: "],
+  "В архиве нет файлов.": ["В архіві немає файлів.","The archive contains no files."],
+  "Читаю список файлов…": ["Читаю список файлів…","Reading file list…"],
+  "Распаковываю файл…": ["Розпаковую файл…","Extracting file…"],
+  "Собираю ZIP без пароля…": ["Створюю ZIP без пароля…","Creating ZIP without password…"],
+  "Распаковка заняла слишком много времени.": ["Розпакування тривало задовго.","Extraction timed out."],
+  "Архив не открылся. Проверь формат и пароль, если он задан.": ["Не вдалося відкрити архів. Перевір формат і пароль, якщо його задано.","Could not open the archive. Check the format and password, if set."],
+  "-без-пароля.zip": ["-без-пароля.zip","-without-password.zip"],
+  "ZIP без пароля готов · ": ["ZIP без пароля готовий · ","ZIP without password ready · "],
+  "Этот файл нельзя открыть.": ["Цей файл неможливо відкрити.","This file cannot be opened."],
+  "Файл извлечён.": ["Файл видобуто.","File extracted."],
+  "Браузер не смог запустить распаковку архива.": ["Браузер не зміг почати розпакування архіву.","The browser could not start extracting the archive."],
+  "В этом браузере недоступна распаковка архива.": ["Цей браузер не підтримує розпакування архіву.","Archive extraction is unavailable in this browser."],
+  "Распаковка отменена.": ["Розпакування скасовано.","Extraction cancelled."],
+  "Текстовый файл должен быть в UTF-8 или UTF-16 с меткой порядка байтов.": ["Текстовий файл має бути у UTF-8 або UTF-16 з позначкою порядку байтів.","Text files must use UTF-8 or UTF-16 with a byte-order mark."],
+  "Файл содержит двоичные данные. Открытие остановлено.": ["Файл містить двійкові дані. Відкриття зупинено.","The file contains binary data. Opening stopped."],
+  "Файл больше 200 МБ.": ["Файл перевищує 200 МБ.","The file exceeds 200 MB."],
+  "Файл пуст.": ["Файл порожній.","The file is empty."],
+  "Формат файла запрещён или не поддерживается.": ["Формат файлу заборонено або він не підтримується.","This file format is blocked or unsupported."],
+  "Этот файл подходит для другой вкладки.": ["Відкрий цей файл в іншій вкладці інструментів.","This file belongs in another tool tab."],
+  "Содержимое файла не совпадает с его форматом.": ["Вміст файлу не відповідає його формату.","The file contents do not match its format."],
+  " Проверено начало файла.": [" Перевірено початок файлу."," Checked the start of the file."],
+  "Не удалось прочитать файл.": ["Не вдалося прочитати файл.","Could not read the file."],
+  "Читаемые строки не найдены.": ["Читабельних рядків не знайдено.","No readable strings found."],
+  "Пустой блок.": ["Порожній блок.","Empty block."],
+  " Б · байты ": [" Б · байти "," B · bytes "],
+  " (конец блока исключён)": [" (кінець блоку не включено)"," (end offset excluded)"],
+  " · проверяется: ": [" · перевіряється: "," · scanning: "],
+  "Проверка не завершилась.": ["Перевірку не завершено.","Scan did not finish."],
+  "Обнаружена тестовая сигнатура EICAR.": ["Виявлено тестову сигнатуру EICAR.","EICAR test signature found."],
+  "Совпадений с проверяемыми признаками нет.": ["Збігів із перевіреними ознаками немає.","No matching indicators found."],
+  "Проверяю…": ["Перевіряю…","Scanning…"],
+  "Захват остановлен.": ["Захоплення зупинено.","Capture stopped."],
+  "Сверху ": ["Угорі ","Top: "],
+  " кГц · снизу 0 Гц": [" кГц · унизу 0 Гц"," kHz · bottom: 0 Hz"],
+  "В этом браузере захват экрана недоступен. Попробуй Chrome или Edge на компьютере.": ["Цей браузер не підтримує захоплення екрана. Спробуй Chrome або Edge на комп’ютері.","Screen capture is unavailable in this browser. Try Chrome or Edge on a computer."],
+  "Выбери источник в окне браузера.": ["Вибери джерело у вікні браузера.","Choose a source in the browser dialog."],
+  "Передача звука остановилась.": ["Передачу звуку зупинено.","Audio sharing stopped."],
+  "Захват идёт.": ["Триває захоплення.","Capture in progress."],
+  "Звук поступает из выбранного источника.": ["Звук надходить із вибраного джерела.","Receiving audio from the selected source."],
+  "Источник передал только изображение. Для звука включи «Поделиться звуком» при выборе вкладки.": ["Джерело передає лише зображення. Щоб отримати звук, увімкни його передачу під час вибору вкладки.","The source is sharing video only. Enable audio sharing when choosing the tab."],
+  "Доступ к источнику не был предоставлен.": ["Доступ до джерела не надано.","Access to the source was not granted."],
+  "Захват недоступен для этого источника. Попробуй выбрать вкладку браузера.": ["Захоплення цього джерела недоступне. Спробуй вибрати вкладку браузера.","Cannot capture this source. Try choosing a browser tab."],
+  "Продолжить": ["Продовжити","Resume"],
+  "Подготавливаю звуковой фрагмент…": ["Готую звуковий фрагмент…","Preparing audio clip…"],
+  "Фрагмент готов.": ["Фрагмент готовий.","Clip ready."],
+  "Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.": ["Не вдалося зберегти фрагмент. Дай звуку пограти кілька секунд і почни новий фрагмент.","Could not save the clip. Let the audio play for a few seconds and start a new clip."],
+  "Завершить фрагмент": ["Завершити фрагмент","Finish clip"],
+  "Записывается фрагмент до двух минут.": ["Записую фрагмент тривалістю до двох хвилин.","Recording a clip of up to two minutes."],
+  "Браузер не поддерживает сохранение фрагмента.": ["Браузер не підтримує збереження фрагментів.","This browser cannot save clips."],
+  "Рафиончик": ["Рафіончик","Rafionchik"],
+  "Исполняемый файл Windows (PE)": ["Виконуваний файл Windows (PE)","Windows executable (PE)"],
+  "Исполняемый формат ELF": ["Виконуваний формат ELF","ELF executable"],
+  "Исполняемый формат Mach-O": ["Виконуваний формат Mach-O","Mach-O executable"],
+  "Скрипт с указанием интерпретатора": ["Скрипт із зазначеним інтерпретатором","Script with an interpreter directive"],
+  "Расширение исполняемого файла или скрипта": ["Розширення виконуваного файлу або скрипту","Executable or script file extension"],
+  "Формат может содержать активный код": ["Формат може містити активний код","Format may contain active code"]
+};
+function uiText(source) {
+  if (uiLanguage === 'ru' || !Object.hasOwn(messages, source)) return source;
+  return messages[source][uiLanguage === 'uk' ? 0 : 1];
+}
+
+document.documentElement.lang = uiLanguage;
+document.title = uiText(document.title);
+const main = document.querySelector('main');
+const resistorExample = main.querySelector('[data-example^="резистор:"]');
+if (uiLanguage === 'uk') resistorExample.dataset.example = 'резистор: коричневий чорний червоний золотий';
+if (uiLanguage === 'en') resistorExample.dataset.example = 'resistor: brown black red gold';
+if (uiLanguage !== 'ru') {
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const label = node.data.trim();
+    if (Object.hasOwn(messages, label)) node.data = node.data.replace(label, () => uiText(label));
+  }
+  for (const element of main.querySelectorAll('[placeholder], [aria-label], [title]')) {
+    for (const attribute of ['placeholder', 'aria-label', 'title']) {
+      if (element.hasAttribute(attribute)) element.setAttribute(attribute, uiText(element.getAttribute(attribute)));
+    }
+  }
+}
+main.hidden = false;
+
 const $ = id => document.getElementById(id);
 function downloadBlob(blob,filename) {
   const url = URL.createObjectURL(blob);
@@ -15615,7 +16086,7 @@ function radixBytes(input, alphabet, bits) {
   const bytes = [];
   for (const char of input) {
     const digit = alphabet.indexOf(char);
-    if (digit < 0) throw Error('Алфавит');
+    if (digit < 0) throw Error(uiText('Алфавит'));
     value = (value << bits) | digit;
     count += bits;
     if (count >= 8) {
@@ -15624,14 +16095,14 @@ function radixBytes(input, alphabet, bits) {
       value &= (1 << count) - 1;
     }
   }
-  if (value) throw Error('Дополнение');
+  if (value) throw Error(uiText('Дополнение'));
   return bytes;
 }
 function ascii85Bytes(input) {
   const bytes = [];
   let count = 0, value = 0;
   function emit(length) {
-    if (value>0xffffffff) throw Error('Переполнение ASCII85');
+    if (value>0xffffffff) throw Error(uiText('Переполнение ASCII85'));
     for (let i=0;i<length;i++) bytes.push(value>>>(24-i*8)&255);
     count = value = 0;
   }
@@ -15641,11 +16112,11 @@ function ascii85Bytes(input) {
       continue;
     }
     const digit = char.charCodeAt(0)-33;
-    if (digit<0 || digit>84) throw Error('Символ вне ASCII85');
+    if (digit<0 || digit>84) throw Error(uiText('Символ вне ASCII85'));
     value = value*85+digit;
     if (++count===5) emit(4);
   }
-  if (count===1) throw Error('Неполная группа ASCII85');
+  if (count===1) throw Error(uiText('Неполная группа ASCII85'));
   if (count) {
     const length = count-1;
     while(count++<5) value = value*85+84;
@@ -15679,7 +16150,7 @@ function setupPigpen() {
   pigpenSymbols.forEach((symbol,index)=>{
     const button = document.createElement('button');
     button.type = 'button';
-    button.setAttribute('aria-label','Вставить знак '+symbol);
+    button.setAttribute('aria-label',uiText('Вставить знак ')+symbol);
     const icon = document.createElement('canvas');
     icon.width = icon.height = 22;
     icon.style.verticalAlign = 'middle';
@@ -15759,10 +16230,10 @@ const dancingPattern = /^DM:[ \t]*([a-z ]*)$/i;
 const semaphorePoses = ['↓↙','↓←','↓↖','↓↑','↓↗','↓→','↓↘','↙←','↙↖','↑→','↙↑','↙↗','↙→','↙↘','←↖','←↑','←↗','←→','←↘','↖↑','↖↗','↑↘','↗→','↗↘','↖→','→↘'];
 const semaphoreLetters = new Map(semaphorePoses.map((pose,index)=>[[...pose].sort().join(''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index]]));
 const resistorColors = [
-  ['black','чёрный','черный'],['brown','коричневый'],['red','красный'],
+  ['black','чёрный','черный','чорний'],['brown','коричневый','коричневий'],['red','красный','червоний'],
   ['orange','оранжевый'],['yellow','жёлтый','желтый'],['green','зелёный','зеленый'],
   ['blue','синий'],['violet','purple','фиолетовый'],['gray','grey','серый'],
-  ['white','белый'],['gold','золотой','золотистый'],['silver','серебряный','серебристый']
+  ['white','белый'],['gold','золотой','золотистый','золотий'],['silver','серебряный','серебристый']
 ];
 function resistorReading(input) {
   const colors = input.replace(/^(?:резистор|resistor)\s*:\s*/iu,'').toLowerCase().split(/[\s,;]+/);
@@ -15776,9 +16247,9 @@ function resistorReading(input) {
   const percent = bands.length===3 ? 20 : tolerance[bands[precision+1]];
   if (percent == null) return '';
   const number = Number(digits.join('')) * 10 ** (multiplier<10 ? multiplier : 9-multiplier);
-  const units = [[1e9,'ГОм'],[1e6,'МОм'],[1e3,'кОм'],[1,'Ом']];
+  const units = [[1e9,uiText('ГОм')],[1e6,uiText('МОм')],[1e3,uiText('кОм')],[1,uiText('Ом')]];
   const [scale,unit] = units.find(([threshold])=>number>=threshold) ?? units.at(-1);
-  const format = value=>value.toLocaleString('ru',{maximumFractionDigits:3});
+  const format = value=>value.toLocaleString(uiLanguage,{maximumFractionDigits:3});
   const coefficients = [250,100,50,15,25,20,10,5,1];
   const coefficient = coefficients[bands[5]];
   if (bands.length===6 && coefficient == null) return '';
@@ -15809,18 +16280,18 @@ function adfgDecode(input, coordinates, square, key) {
 }
 const noteNames = [['C','до'],['D','ре'],['E','ми'],['F','фа'],['G','соль'],['A','ля'],['B','си']];
 function decodeNotes(input) {
-  const notes = input.replace(/^(?:ноты|notes)\s*:\s*/iu,'').toLowerCase().split(/[\s,;]+/);
+  const notes = input.replace(/^(?:ноты|ноти|notes)\s*:\s*/iu,'').toLowerCase().split(/[\s,;]+/);
   const pitches = notes.map(note=>{
-    const match = /^([a-g]|до|ре|ми|фа|соль|ля|си)([#♯b♭]?)(-?\d+)?$/u.exec(note);
+    const match = /^([a-g]|до|ре|ми|мі|фа|соль|ля|си|сі)([#♯b♭]?)(-?\d+)?$/u.exec(note);
     if (!match) return null;
-    const index = noteNames.findIndex(([latin,russian])=>match[1]===latin.toLowerCase() || match[1]===russian);
+    const index = noteNames.findIndex(([latin,russian])=>match[1]===latin.toLowerCase() || match[1].replace('і','и')===russian);
     return {index,accidental:match[2],octave:match[3] ?? ''};
   });
-  if ((notes.length>=2 || /^(?:ноты|notes)\s*:/iu.test(input)) && pitches.every(Boolean)) {
+  if ((notes.length>=2 || /^(?:ноты|ноти|notes)\s*:/iu.test(input)) && pitches.every(Boolean)) {
     return [
-      ['Ноты · буквенная запись',pitches.map(({index,accidental,octave})=>noteNames[index][0]+accidental+octave).join(' ')],
-      ['Ноты · ступени до–си',pitches.map(({index,accidental})=>(index+1)+accidental).join(' ')],
-      ['Ноты · названия',pitches.map(({index,accidental,octave})=>noteNames[index][1]+accidental+octave).join(' ')]
+      [uiText('Ноты · буквенная запись'),pitches.map(({index,accidental,octave})=>noteNames[index][0]+accidental+octave).join(' ')],
+      [uiText('Ноты · ступени до–си'),pitches.map(({index,accidental})=>(index+1)+accidental).join(' ')],
+      [uiText('Ноты · названия'),pitches.map(({index,accidental,octave})=>noteNames[index][1]+accidental+octave).join(' ')]
     ];
   }
   return [];
@@ -15836,10 +16307,10 @@ function decodeText(raw, key) {
   function attempt(name, fn, rank) {
     try { add(name,fn(),rank); } catch {}
   }
-  for (const [label,value] of detectMatrixResults(input)) add('Матрицы · '+label,value,7);
+  for (const [label,value] of detectMatrixResults(input)) add(uiText('Матрицы · ')+label,value,7);
   const pigpenTokens = input.match(/[┘┴└┤□├┐┬┌∨><∧][·•.]?|[^\s]/gu);
   if (pigpenTokens?.every(token=>token==='/' || pigpenLetters.has(token.replace(/[•.]$/u,'·')))) {
-    add('Шифр масонов · Pigpen',pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7);
+    add(uiText('Шифр масонов · Pigpen'),pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7);
   }
   function bytes(name, values) {
     const data = Uint8Array.from(values);
@@ -15850,14 +16321,14 @@ function decodeText(raw, key) {
         for (const encoding of ['utf-16le','utf-16be']) attempt(name+' → '+encoding,() => new TextDecoder(encoding,{fatal:true}).decode(data),0);
       }
     }
-    if (key) add(name + ' → XOR с ключом', new TextDecoder().decode(data.map((value,i) => value ^ keyBytes[i % keyBytes.length])),2);
+    if (key) add(name + uiText(' → XOR с ключом'), new TextDecoder().decode(data.map((value,i) => value ^ keyBytes[i % keyBytes.length])),2);
   }
   const keyBytes = new TextEncoder().encode(key);
   const compact = input.replace(/\s/g,'');
   if (compact.length >= 2 && [...compact].every(symbol=>goldBugSymbols.includes(symbol)) &&
       /[^0-9\s]/.test(input)) {
     const decoded = [...input].map(symbol=>/\s/.test(symbol) ? symbol : en[goldBugSymbols.indexOf(symbol)]).join('');
-    add('Шифр «Золотой жук»',decoded,/[†‡¶¢]/.test(input) ? 7 : 1);
+    add(uiText('Шифр «Золотой жук»'),decoded,/[†‡¶¢]/.test(input) ? 7 : 1);
   }
   const uuencoded = uuencodeBytes(raw);
   if (uuencoded) bytes('UUencode',uuencoded);
@@ -15866,13 +16337,13 @@ function decodeText(raw, key) {
     if (base91) attempt('Base91 → UTF-8',()=>new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(base91)),/[^a-z0-9]/i.test(compact) ? 4 : 0);
   }
   const dancing = dancingPattern.exec(input);
-  if (dancing?.[1]) add('Пляшущие человечки',dancing[1].replace(/([A-Z])(?=[a-z])/g,'$1 ').toUpperCase(),9);
+  if (dancing?.[1]) add(uiText('Пляшущие человечки'),dancing[1].replace(/([A-Z])(?=[a-z])/g,'$1 ').toUpperCase(),9);
   const signals = input.replace(/^(?:семафор|semaphore)\s*:\s*/iu,'').split(/\s+/);
   if (signals.every(signal=>signal==='/' || semaphoreLetters.has([...signal].sort().join('')))) {
-    add('Флажковый семафор',signals.map(signal=>signal==='/' ? ' ' : semaphoreLetters.get([...signal].sort().join(''))).join(''),8);
+    add(uiText('Флажковый семафор'),signals.map(signal=>signal==='/' ? ' ' : semaphoreLetters.get([...signal].sort().join(''))).join(''),8);
   }
   for (const [label,value] of decodeNotes(input)) add(label,value,4);
-  add('Цветовой код резистора',resistorReading(input),7);
+  add(uiText('Цветовой код резистора'),resistorReading(input),7);
   const keyParts = key.split('/');
   const tableKey = keyParts.length > 1 ? keyParts[0] : '';
   const secondKey = (keyParts.length > 1 ? keyParts[1] : key).toUpperCase();
@@ -15897,7 +16368,7 @@ function decodeText(raw, key) {
       return value<0 ? value+100 : value;
     });
     if (cells.every(cell=>/^[1-5]{2}$/.test(String(cell)))) {
-      add('Шифр нигилистов',cells.map(cell=>nihilistSquare[(Math.floor(cell/10)-1)*5+cell%10-1]).join(''),7);
+      add(uiText('Шифр нигилистов'),cells.map(cell=>nihilistSquare[(Math.floor(cell/10)-1)*5+cell%10-1]).join(''),7);
     }
   }
   const adobe85 = compact.startsWith('<~') && compact.endsWith('~>');
@@ -15912,24 +16383,24 @@ function decodeText(raw, key) {
       const chunks = groups.length > 1 && groups.every(g => g.length === width) ? groups :
         bitString.length % width === 0 ? bitString.match(new RegExp('.{'+width+'}','g')) : [];
       if (chunks.length) {
-        bytes('Двоичный · '+width+' бит',chunks.map(g => parseInt(g,2)));
-        bytes('Двоичный · биты в обратном порядке · '+width, chunks.map(g => parseInt([...g].reverse().join(''),2)));
+        bytes(uiText('Двоичный · ')+width+uiText(' бит'),chunks.map(g => parseInt(g,2)));
+        bytes(uiText('Двоичный · биты в обратном порядке · ')+width, chunks.map(g => parseInt([...g].reverse().join(''),2)));
       }
     }
-    add('Двоичное число → десятичное',BigInt('0b'+bitString).toString(),2);
+    add(uiText('Двоичное число → десятичное'),BigInt('0b'+bitString).toString(),2);
     const lines = bitInput.split(/\r?\n/).map(line => line.replace(/\s/g,'').trim());
     if (lines.length > 1 && lines.every(line => line.length === lines[0].length && /^[01]+$/.test(line))) {
-      add('Двоичная сетка',lines.map(line => line.replace(/1/g,'██').replace(/0/g,'  ')).join('\n'),5);
+      add(uiText('Двоичная сетка'),lines.map(line => line.replace(/1/g,'██').replace(/0/g,'  ')).join('\n'),5);
     }
   }
   const caseBits = [...compact].every(c=>/^\p{L}$/u.test(c)) && /\p{Ll}/u.test(compact) && /\p{Lu}/u.test(compact) ?
     [...compact].map(c=>c===c.toUpperCase()?'1':'0').join('') : '';
-  for (const [candidate,label] of [[input.replace(/[\s,;|]/g,''),'Бэкон'],[bitString,'Бэкон'],[caseBits,'Бэкон · регистр']]) {
+  for (const [candidate,label] of [[input.replace(/[\s,;|]/g,''),uiText('Бэкон')],[bitString,uiText('Бэкон')],[caseBits,uiText('Бэкон · регистр')]]) {
     if (candidate.length % 5 || !/^[AB01]+$/i.test(candidate)) continue;
     for (const inverted of [false,true]) {
       const bits = candidate.replace(/./g,char => /[A0]/i.test(char) === inverted ? '1' : '0');
       for (const alphabet of [en,'ABCDEFGHIKLMNOPQRSTUWXYZ']) {
-        add(label+' · '+alphabet.length+' букв'+(inverted?' · инверсия':''),bits.match(/.{5}/g).map(g => alphabet[parseInt(g,2)] || '�').join(''),3);
+        add(label+' · '+alphabet.length+uiText(' букв')+(inverted?uiText(' · инверсия'):''),bits.match(/.{5}/g).map(g => alphabet[parseInt(g,2)] || '�').join(''),3);
       }
     }
     break;
@@ -15939,22 +16410,22 @@ function decodeText(raw, key) {
   if (/^[0-9\s,;|]+$/.test(input)) {
     const tokens = input.split(/[\s,;|]+/).filter(Boolean);
     const decimal = tokens.map(Number);
-    if (decimal.every(n => n <= 255)) bytes('Десятичный ASCII',decimal);
-    if (decimal.every(n => n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff))) add('Десятичные коды Unicode',decimal.map(n => String.fromCodePoint(n)).join(''),2);
-    if (tokens.every(g => /^[0-7]{1,3}$/.test(g)) && tokens.every(g => parseInt(g,8) <= 255)) bytes('Восьмеричный',tokens.map(g => parseInt(g,8)));
+    if (decimal.every(n => n <= 255)) bytes(uiText('Десятичный ASCII'),decimal);
+    if (decimal.every(n => n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff))) add(uiText('Десятичные коды Unicode'),decimal.map(n => String.fromCodePoint(n)).join(''),2);
+    if (tokens.every(g => /^[0-7]{1,3}$/.test(g)) && tokens.every(g => parseInt(g,8) <= 255)) bytes(uiText('Восьмеричный'),tokens.map(g => parseInt(g,8)));
     if (tokens.length === 1) for (const size of [2,3]) {
       if (input.length % size || input.length < size * 2) continue;
       const groups = input.match(new RegExp('.{'+size+'}','g')).map(Number);
-      if (groups.every(n => n <= 255)) bytes('Десятичный ASCII · группы по '+size,groups);
+      if (groups.every(n => n <= 255)) bytes(uiText('Десятичный ASCII · группы по ')+size,groups);
     }
     for (const alphabet of [en,ru,ru32]) {
-      if (decimal.every(n => n >= 1 && n <= alphabet.length)) add('Номера букв · '+alphabet.length,decimal.map(n => alphabet[n-1]).join(''),4);
+      if (decimal.every(n => n >= 1 && n <= alphabet.length)) add(uiText('Номера букв · ')+alphabet.length,decimal.map(n => alphabet[n-1]).join(''),4);
     }
     if (tokens.every(g => /^[1-5]{2}$/.test(g))) for (const alphabet of ['ABCDEFGHIKLMNOPQRSTUVWXYZ','PHQGIUMEAYLNOFDXKRCVSTZWB']) {
-      for (const reverse of [false,true]) add('Полибий · '+alphabet.slice(0,3)+(reverse?' · столбец/строка':''),tokens.map(g => alphabet[(Number(g[reverse?1:0])-1)*5+Number(g[reverse?0:1])-1]).join(''),4);
+      for (const reverse of [false,true]) add(uiText('Полибий · ')+alphabet.slice(0,3)+(reverse?uiText(' · столбец/строка'):''),tokens.map(g => alphabet[(Number(g[reverse?1:0])-1)*5+Number(g[reverse?0:1])-1]).join(''),4);
     }
     const phone = [' ','','ABC','DEF','GHI','JKL','MNO','PQRS','TUV','WXYZ'];
-    if (tokens.every(g => phone[Number(g[0])]?.length >= g.length && [...g].every(c => c === g[0]))) add('Телефонная клавиатура',tokens.map(g => phone[Number(g[0])][g.length-1]).join(''),4);
+    if (tokens.every(g => phone[Number(g[0])]?.length >= g.length && [...g].every(c => c === g[0]))) add(uiText('Телефонная клавиатура'),tokens.map(g => phone[Number(g[0])][g.length-1]).join(''),4);
   }
   if (compact.length >= 2 && /^[\w+/-]+={0,2}$/.test(compact)) {
     try { bytes('Base64 / Base64URL',[...atob(compact.replace(/-/g,'+').replace(/_/g,'/'))].map(c => c.charCodeAt(0))); } catch {}
@@ -15973,30 +16444,30 @@ function decodeText(raw, key) {
     bytes('Base58',[...Array(compact.match(/^1*/)[0].length).fill(0),...data]);
   }
   if (/%[a-f\d]{2}/i.test(input)) {
-    attempt('URL-кодирование',() => decodeURIComponent(input),5);
-    attempt('URL-форма (+ как пробел)',() => decodeURIComponent(input.replace(/\+/g,' ')),4);
+    attempt(uiText('URL-кодирование'),() => decodeURIComponent(input),5);
+    attempt(uiText('URL-форма (+ как пробел)'),() => decodeURIComponent(input.replace(/\+/g,' ')),4);
   }
   if (/&(?:#x?[\da-f]+|[a-z]+);/i.test(input)) {
     const field = document.createElement('textarea');
     field.innerHTML = input.replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    add('HTML-сущности',field.value,5);
+    add(uiText('HTML-сущности'),field.value,5);
   }
-  if (/\\(?:u|x)|\bU\+/i.test(input)) attempt('Unicode-экранирование',()=>input.replace(/\\u\{([\da-f]{1,6})\}|\\u([\da-f]{4})|\\x([\da-f]{2})|\bU\+([\da-f]{4,6})\b/gi,(_,a,b,c,d)=>String.fromCodePoint(parseInt(a||b||c||d,16))),5);
+  if (/\\(?:u|x)|\bU\+/i.test(input)) attempt(uiText('Unicode-экранирование'),()=>input.replace(/\\u\{([\da-f]{1,6})\}|\\u([\da-f]{4})|\\x([\da-f]{2})|\bU\+([\da-f]{4,6})\b/gi,(_,a,b,c,d)=>String.fromCodePoint(parseInt(a||b||c||d,16))),5);
   if (/^[.·•\-–—−_/\s]+$/.test(input)) {
-    add('Морзе · латиница',morse(input,en,morseCodes),5);
-    add('Морзе · кириллица',morse(input,ru32,morseRu),5);
+    add(uiText('Морзе · латиница'),morse(input,en,morseCodes),5);
+    add(uiText('Морзе · кириллица'),morse(input,ru32,morseRu),5);
   }
   if (/^[.·•/\s]+$/.test(input)) {
     const words = input.split('/').map(word=>word.trim().split(/\s+/));
     if (words.every(word=>word.length%2===0 && word.every(tap=>tap.length>=1 && tap.length<=5))) {
       const square = en.replace('K','');
-      add('Код стука',words.map(word=>word.map((tap,i)=>i%2 ? '' : square[(tap.length-1)*5+word[i+1].length-1]).join('')).join(' '),5);
+      add(uiText('Код стука'),words.map(word=>word.map((tap,i)=>i%2 ? '' : square[(tap.length-1)*5+word[i+1].length-1]).join('')).join(' '),5);
     }
   }
   if (/^[a-z\s/-]+$/i.test(input)) {
     const words = input.toLowerCase().split('/').map(word=>word.trim().split(/\s+/).map(token=>token.replace(/-/g,'')));
     if (words.every(word=>word.every(token=>natoAlphabet.has(token)))) {
-      add('Фонетический алфавит НАТО',words.map(word=>word.map(token=>natoAlphabet.get(token)).join('')).join(' '),5);
+      add(uiText('Фонетический алфавит НАТО'),words.map(word=>word.map(token=>natoAlphabet.get(token)).join('')).join(' '),5);
     }
   }
   if (/^[\x20-\x7e\t\r\n]+$/.test(input)) {
@@ -16006,26 +16477,26 @@ function decodeText(raw, key) {
   const brailleRussian = '⠁⠃⠺⠛⠙⠑⠡⠚⠵⠊⠯⠅⠇⠍⠝⠕⠏⠗⠎⠞⠥⠋⠓⠉⠟⠱⠭⠷⠮⠾⠪⠳⠫';
   const punctuation = '⠀⠂⠆⠒⠲⠦⠖⠤';
   function interpretBraille(label, symbols) {
-    for (const [lang,cells,letters] of [['латиница',brailleLatin,en],['кириллица',brailleRussian,ru]]) {
+    for (const [lang,cells,letters] of [[uiText('латиница'),brailleLatin,en],[uiText('кириллица'),brailleRussian,ru]]) {
       const indices = cells+punctuation;
       const values = letters+' ,;:.?!-';
       const value = symbols.replace(/[\u2800-\u283f]/g,c=>values[indices.indexOf(c)] ?? '�');
       add(label+' · '+lang,value,4);
     }
   }
-  if (/[\u2800-\u283f]/.test(input)) interpretBraille('Брайль',input);
+  if (/[\u2800-\u283f]/.test(input)) interpretBraille(uiText('Брайль'),input);
   if (/^[01]+$/.test(bitString) && bitString.length%6===0) {
     const groups = bitString.match(/.{6}/g);
-    for (const [label,order] of [['точки 1–6',[0,1,2,3,4,5]],['по строкам',[0,3,1,4,2,5]]]) {
+    for (const [label,order] of [[uiText('точки 1–6'),[0,1,2,3,4,5]],[uiText('по строкам'),[0,3,1,4,2,5]]]) {
       const symbols = groups.map(group=>String.fromCharCode(0x2800+order.reduce((sum,dot,i)=>sum+(Number(group[i])<<dot),0))).join('');
-      interpretBraille('Двоичный Брайль · '+label,symbols);
+      interpretBraille(uiText('Двоичный Брайль · ')+label,symbols);
     }
   }
   const layoutEn = "`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
   const layoutRu = 'ёйцукенгшщзхъфывапролджэячсмитьбю';
   for (const [label,from,to] of [[' EN → RU',layoutEn,layoutRu],[' RU → EN',layoutRu,layoutEn]]) {
     if ([...input].some(c => from.includes(c.toLowerCase()) && /[a-zа-яё]/i.test(c))) {
-      add('Раскладка'+label,[...input].map(c => {
+      add(uiText('Раскладка')+label,[...input].map(c => {
         const i = from.indexOf(c.toLowerCase());
         return i < 0 ? c : c === c.toLowerCase() ? to[i] : to[i].toUpperCase();
       }).join(''),3);
@@ -16034,49 +16505,49 @@ function decodeText(raw, key) {
   for (const alphabet of [en,ru,ru32]) {
     if (![...input.toUpperCase()].some(c => alphabet.includes(c))) continue;
     const size = alphabet.length;
-    add('Атбаш · '+size,changeAlphabet(input,alphabet,i=>size-1-i),2);
+    add(uiText('Атбаш · ')+size,changeAlphabet(input,alphabet,i=>size-1-i),2);
     if (size === 26) add('ROT13',changeAlphabet(input,alphabet,i=>(i+13)%26),2);
     const shifts = [];
     for (let offset=1; offset<size; offset++) shifts.push(offset+' → '+changeAlphabet(input,alphabet,i=>(i-offset+size)%size));
-    add('Цезарь · все сдвиги · '+size,shifts.join('\n'),0);
+    add(uiText('Цезарь · все сдвиги · ')+size,shifts.join('\n'),0);
     const indices = [...key.toUpperCase()].map(c=>alphabet.indexOf(c)).filter(i=>i>=0);
     if (!indices.length) continue;
     for (const [label,operation] of [
-      ['Виженер · расшифровка',(i,k)=>i-k],
-      ['Виженер · обратное направление',(i,k)=>i+k],
-      ['Бофор',(i,k)=>k-i]
+      [uiText('Виженер · расшифровка'),(i,k)=>i-k],
+      [uiText('Виженер · обратное направление'),(i,k)=>i+k],
+      [uiText('Бофор'),(i,k)=>k-i]
     ]) {
       let j = 0;
       add(label+' · '+size,changeAlphabet(input,alphabet,i=>(operation(i,indices[j++%indices.length])+size)%size),5);
     }
   }
   const chars = [...input];
-  add('Задом наперёд',chars.toReversed ? chars.toReversed().join('') : [...chars].reverse().join(''),1);
+  add(uiText('Задом наперёд'),chars.toReversed ? chars.toReversed().join('') : [...chars].reverse().join(''),1);
   if (chars.length >= 4) {
-    add('Нечётные позиции',chars.filter((_,i)=>!(i%2)).join(''),1);
-    add('Чётные позиции',chars.filter((_,i)=>i%2).join(''),1);
+    add(uiText('Нечётные позиции'),chars.filter((_,i)=>!(i%2)).join(''),1);
+    add(uiText('Чётные позиции'),chars.filter((_,i)=>i%2).join(''),1);
   }
-  for (const [label,pattern] of [['строк',/\r?\n/],['слов',/\s+/]]) {
+  for (const [label,pattern] of [[uiText('строк'),/\r?\n/],[uiText('слов'),/\s+/]]) {
     const parts = input.split(pattern).map(part=>part.trim()).filter(Boolean);
     if (parts.length < 2) continue;
-    add('Первые буквы '+label,parts.map(word=>[...word][0]).join(''),2);
-    add('Последние буквы '+label,parts.map(word=>[...word].at(-1)).join(''),2);
+    add(uiText('Первые буквы ')+label,parts.map(word=>[...word][0]).join(''),2);
+    add(uiText('Последние буквы ')+label,parts.map(word=>[...word].at(-1)).join(''),2);
   }
-  if (/\p{Ll}/u.test(input)) add('Только заглавные',input.match(/\p{Lu}/gu)?.join(''),2);
+  if (/\p{Ll}/u.test(input)) add(uiText('Только заглавные'),input.match(/\p{Lu}/gu)?.join(''),2);
   const flat = [...compact];
   if (flat.length >= 6 && flat.length <= 3000) {
     for (let width=2; width<=12; width++) {
       if (flat.length % width) continue;
       let result = '';
       for (let col=0; col<width; col++) for (let i=col; i<flat.length; i+=width) result += flat[i];
-      add('Таблица · '+width+' столбцов',result,0);
+      add(uiText('Таблица · ')+width+uiText(' столбцов'),result,0);
     }
     for (let rails=2; rails<=Math.min(7,flat.length-1); rails++) {
       const route = flat.map((_,i)=>rails-1-Math.abs(i%(2*(rails-1))-(rails-1)));
       const restored = [];
       let cursor = 0;
       for(let rail=0; rail<rails; rail++) route.forEach((r,i)=>{if(r===rail) restored[i]=flat[cursor++];});
-      add('Рельсовая изгородь · '+rails,restored.join(''),0);
+      add(uiText('Рельсовая изгородь · ')+rails,restored.join(''),0);
     }
   }
   return results.sort((a,b)=>b.rank-a.rank);
@@ -16106,7 +16577,7 @@ function nextInput(value) {
   $('input').focus();
 }
 function matrixFraction(n, d = 1n) {
-  if (d === 0n) throw Error('Знаменатель не может быть нулём.');
+  if (d === 0n) throw Error(uiText('Знаменатель не может быть нулём.'));
   if (d < 0n) { n = -n; d = -d; }
   let a = n < 0n ? -n : n, b = d;
   while (b) [a,b] = [b,a%b];
@@ -16121,12 +16592,12 @@ function parseMatrix(input, name) {
   const rows = input.trim().split(/\s*\n\s*|\s*;\s*/).map(row=>row.trim().split(/\s+/));
   const width = rows[0].length;
   if (rows.length > 12 || width > 12 || rows.some(row=>row.length!==width)) {
-    throw Error('Матрица '+name+' должна быть прямоугольной, до 12 × 12.');
+    throw Error(uiText('Матрица ')+name+uiText(' должна быть прямоугольной, до 12 × 12.'));
   }
   return rows.map(row=>row.map(token=>{
     if (/^[+-]?\d{1,24}\/[+-]?\d{1,24}$/.test(token)) return matrixFraction(...token.split('/').map(BigInt));
     const decimal = /^([+-]?)(\d{1,24})(?:[.,](\d{1,24}))?$/.exec(token);
-    if (!decimal) throw Error('Проверь числа в матрице '+name+'.');
+    if (!decimal) throw Error(uiText('Проверь числа в матрице ')+name+'.');
     const fraction = decimal[3] ?? '';
     return matrixFraction(BigInt(decimal[1]+decimal[2]+fraction),10n**BigInt(fraction.length));
   }));
@@ -16157,19 +16628,19 @@ function reduceMatrix(a, inverse) {
 function calculateMatrix(a,b,op) {
   if (op==='transpose') return a[0].map((_,i)=>a.map(row=>row[i]));
   if (op==='multiply') {
-    if (a[0].length!==b.length) throw Error('Число столбцов A должно совпадать с числом строк B.');
+    if (a[0].length!==b.length) throw Error(uiText('Число столбцов A должно совпадать с числом строк B.'));
     return a.map(row=>b[0].map((_,j)=>row.reduce((sum,value,i)=>matrixSum(sum,matrixProduct(value,b[i][j])),matrixZero)));
   }
   if (op==='add' || op==='subtract') {
-    if (a.length!==b.length || a[0].length!==b[0].length) throw Error('У матриц A и B должен быть одинаковый размер.');
+    if (a.length!==b.length || a[0].length!==b[0].length) throw Error(uiText('У матриц A и B должен быть одинаковый размер.'));
     const operation = op==='add' ? matrixSum : matrixDifference;
     return a.map((row,i)=>row.map((value,j)=>operation(value,b[i][j])));
   }
-  if (op!=='rank' && a.length!==a[0].length) throw Error('Для этой операции нужна квадратная матрица A.');
+  if (op!=='rank' && a.length!==a[0].length) throw Error(uiText('Для этой операции нужна квадратная матрица A.'));
   const {rank,determinant,rows} = reduceMatrix(a,op==='inverse');
   if (op==='rank') return [[matrixFraction(BigInt(rank))]];
   if (op==='determinant') return [[determinant]];
-  if (rank!==a.length) throw Error('Обратной матрицы нет. Определитель равен нулю.');
+  if (rank!==a.length) throw Error(uiText('Обратной матрицы нет. Определитель равен нулю.'));
   return rows.map(row=>row.slice(a.length));
 }
 function formatMatrix(matrix) {
@@ -16180,20 +16651,20 @@ function matrixReport(a, bText) {
   const show = (label,operation,b = null)=>{
     report.push([label,formatMatrix(calculateMatrix(a,b,operation))]);
   };
-  show('Транспонированная A','transpose');
-  show('Ранг A','rank');
+  show(uiText('Транспонированная A'),'transpose');
+  show(uiText('Ранг A'),'rank');
   if (a.length===a[0].length) {
     const determinant = calculateMatrix(a,null,'determinant');
-    report.push(['Определитель A',formatMatrix(determinant)]);
-    if (determinant[0][0][0]===0n) report.push(['Обратная к A','Обратной матрицы нет. Определитель равен нулю.']);
-    else show('Обратная к A','inverse');
+    report.push([uiText('Определитель A'),formatMatrix(determinant)]);
+    if (determinant[0][0][0]===0n) report.push([uiText('Обратная к A'),uiText('Обратной матрицы нет. Определитель равен нулю.')]);
+    else show(uiText('Обратная к A'),'inverse');
   }
   if (bText.trim()) {
     let b;
     try {
       b = parseMatrix(bText,'B');
     } catch (error) {
-      report.push(['Матрица B',error.message]);
+      report.push([uiText('Матрица B'),error.message]);
       return report;
     }
     const sameShape = a.length===b.length && a[0].length===b[0].length;
@@ -16203,13 +16674,13 @@ function matrixReport(a, bText) {
     }
     const canMultiply = a[0].length===b.length;
     if (canMultiply) show('A × B','multiply',b);
-    if (!sameShape && !canMultiply) report.push(['Матрицы A и B','Размеры не подходят для сложения, вычитания или умножения A × B.']);
+    if (!sameShape && !canMultiply) report.push([uiText('Матрицы A и B'),uiText('Размеры не подходят для сложения, вычитания или умножения A × B.')]);
   }
   return report;
 }
 function detectMatrixResults(input) {
-  const explicit = /^матрица\s*:\s*/i.test(input);
-  const numeric = input.replace(/^матрица\s*:\s*/i,'');
+  const explicit = /^(?:матрица|матриця|matrix)\s*:\s*/i.test(input);
+  const numeric = input.replace(/^(?:матрица|матриця|matrix)\s*:\s*/i,'');
   if (numeric.length>12002 || !/^[\d\s+\/.,;-]+$/.test(numeric)) return [];
   const blocks = numeric.split(/\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*/);
   if (blocks.length>2 || (blocks.length===1 && !explicit && !/[;\n]/.test(numeric))) return [];
@@ -16249,7 +16720,7 @@ $('matrix-send').onclick = ()=>{
     parseMatrix(a,'A');
     if (b) parseMatrix(b,'B');
     const asRows = value=>value.replace(/[ \t]*;[ \t]*|\r?\n(?:[ \t]*\r?\n)+/g,'\n');
-    nextInput(b ? asRows(a)+'\n\n'+asRows(b) : /[;\n]/.test(a) ? asRows(a) : 'матрица: '+a);
+    nextInput(b ? asRows(a)+'\n\n'+asRows(b) : /[;\n]/.test(a) ? asRows(a) : ({ru:'матрица: ',uk:'матриця: ',en:'matrix: '}[uiLanguage])+a);
   } catch (error) {
     $('matrix-result').textContent = error.message;
   }
@@ -16306,7 +16777,7 @@ function renderStaff(follow = false) {
     staffContext.stroke();
   });
   const notation = staffNotes.map(staffToken).join(' ');
-  $('notes-summary').textContent = notation || 'Здесь появится запись нот.';
+  $('notes-summary').textContent = notation || uiText('Здесь появится запись нот.');
   $('notes-undo').disabled = $('notes-clear').disabled = $('notes-send').disabled = !notation;
   const cards = decodeNotes('ноты: '+notation).map(([label,value])=>{
     const card = document.createElement('article');
@@ -16322,7 +16793,7 @@ function renderStaff(follow = false) {
 }
 function appendStaffNote(step) {
   if (staffNotes.length>=160) {
-    $('notes-summary').textContent = 'Можно добавить до 160 нот. Удали последнюю или очисти стан.';
+    $('notes-summary').textContent = uiText('Можно добавить до 160 нот. Удали последнюю или очисти стан.');
     return;
   }
   staffNotes.push({step,accidental:$('notes-accidental').value});
@@ -16331,7 +16802,7 @@ function appendStaffNote(step) {
 noteNames.forEach(([latin,russian],index)=>{
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = russian;
+  button.textContent = uiLanguage === 'en' ? latin : uiLanguage === 'uk' ? russian.replace('и','і') : russian;
   button.title = latin;
   button.onclick = ()=>appendStaffNote(index+7*(Number($('notes-octave').value)-4));
   $('notes-keys').append(button);
@@ -16348,7 +16819,7 @@ $('notes-example').onclick = ()=>{
   staffNotes.splice(0,staffNotes.length,...[0,2,4,7].map(step=>({step,accidental:''})));
   renderStaff();
 };
-$('notes-send').onclick = ()=>nextInput('ноты: '+staffNotes.map(staffToken).join(' '));
+$('notes-send').onclick = ()=>nextInput(({ru:'ноты: ',uk:'ноти: ',en:'notes: '}[uiLanguage])+staffNotes.map(staffToken).join(' '));
 new ResizeObserver(()=>{if ($('notes-tool').open && !$('text-panel').hidden) renderStaff();}).observe(staffScroll);
 renderStaff();
 const dancingField = $('input');
@@ -16367,7 +16838,7 @@ for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
   button.className = 'dancing-glyph';
   button.textContent = letter;
   button.dataset.pose = letter;
-  button.setAttribute('aria-label','Поза '+(dancingKeys.children.length+1));
+  button.setAttribute('aria-label',uiText('Поза ')+(dancingKeys.children.length+1));
   button.onclick = ()=>{
     const value = currentDancing();
     if (value.length+5 <= dancingField.maxLength) setDancing(value+(dancingFlag.checked ? letter.toUpperCase() : letter));
@@ -16400,7 +16871,7 @@ function update() {
   if (possibleVideo) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
-    heading.textContent = 'Возможный ID видео YouTube';
+    heading.textContent = uiText('Возможный ID видео YouTube');
     const body = document.createElement('pre');
     body.textContent = videoId;
     const link = document.createElement('a');
@@ -16408,7 +16879,7 @@ function update() {
     link.href = 'https://www.youtube.com/watch?v='+videoId;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = 'Проверить на YouTube';
+    link.textContent = uiText('Проверить на YouTube');
     card.append(heading,body,link);
     cards.append(card);
   }
@@ -16428,20 +16899,20 @@ function update() {
     const controls = document.createElement('div');
     controls.className = 'row';
     const copy = document.createElement('button');
-    copy.textContent = 'Копировать';
+    copy.textContent = uiText('Копировать');
     copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(value); copy.textContent = 'Скопировано'; }
+      try { await navigator.clipboard.writeText(value); copy.textContent = uiText('Скопировано'); }
       catch {
         const selection = getSelection();
         const range = document.createRange();
         range.selectNodeContents(body);
         selection.removeAllRanges();
         selection.addRange(range);
-        copy.textContent = 'Выделено · Ctrl+C';
+        copy.textContent = uiText('Выделено · Ctrl+C');
       }
     };
     const again = document.createElement('button');
-    again.textContent = 'Проверить дальше';
+    again.textContent = uiText('Проверить дальше');
     again.onclick = () => nextInput(value);
     controls.append(copy,again);
     card.append(body,controls);
@@ -16449,8 +16920,8 @@ function update() {
   }
   $('results').replaceChildren(cards);
   const count = merged.size+Number(possibleVideo);
-  $('status').textContent = !raw.trim() ? 'Результаты появятся здесь.' : count ?
-    'Вариантов: '+count+'. Сверь их с подсказками загадки.' : 'Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.';
+  $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?
+    uiText('Вариантов: ')+count+uiText('. Сверь их с подсказками загадки.') : uiText('Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.');
 }
 for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => tab(button.dataset.tab);
 for (const button of document.querySelectorAll('[data-example]')) button.onclick = () => {
@@ -16589,8 +17060,8 @@ function paintVisual() {
   if (!center) {
     applyVisualFilters(null);
     $('point-info').textContent = $('local-filter').checked ?
-      'Выбери точку на изображении, чтобы применить настройки вокруг неё.' :
-      'Нажми на изображение, чтобы узнать координаты и цвет пикселя.';
+      uiText('Выбери точку на изображении, чтобы применить настройки вокруг неё.') :
+      uiText('Нажми на изображение, чтобы узнать координаты и цвет пикселя.');
     return;
   }
 
@@ -16764,10 +17235,10 @@ function scanVisual(fullSize=false) {
       }
     }
     $('qr-status').textContent = qrText ? 'QR: '+qrText :
-      'QR не найден. Попробуй кадр, на котором код целиком виден и находится в фокусе.';
+      uiText('QR не найден. Попробуй кадр, на котором код целиком виден и находится в фокусе.');
   } catch {
     qrText = '';
-    $('qr-status').textContent = 'Не удалось проверить QR на этом кадре.';
+    $('qr-status').textContent = uiText('Не удалось проверить QR на этом кадре.');
   }
   $('image-send').hidden = !qrText;
 }
@@ -16784,11 +17255,11 @@ function showVisual(drawable,originalWidth,originalHeight,time=null) {
   const radius = $('radius');
   radius.max = Math.max(size.width,size.height);
   if (firstFrame) radius.value = radius.defaultValue;
-  const displayTime = time===null ? '' : ' · '+time.toFixed(3).replace('.',',')+' с';
-  $('visual-title').textContent = time===null ? 'Обработка изображения' : 'Кадр'+displayTime;
+  const displayTime = time===null ? '' : ' · '+time.toFixed(3).replace('.',',')+uiText(' с');
+  $('visual-title').textContent = time===null ? uiText('Обработка изображения') : uiText('Кадр')+displayTime;
   const scaled = size.width!==originalWidth || size.height!==originalHeight;
   $('image-status').textContent = originalWidth+' × '+originalHeight+' px'+displayTime+
-    (scaled?' · обработка в '+size.width+' × '+size.height+' px':'');
+    (scaled?uiText(' · обработка в ')+size.width+' × '+size.height+' px':'');
   $('visual-editor').hidden = $('visual-editor').disabled = false;
   syncVisualControls();
   paintVisual();
@@ -16823,13 +17294,13 @@ async function loadVisual(file,kind) {
   const job = ++visualGeneration;
   closeVisualSource();
   if (kind==='video') {
-    $('image-status').textContent = 'Читаю видео…';
+    $('image-status').textContent = uiText('Читаю видео…');
     videoFile = file;
     videoUrl = URL.createObjectURL(file);
     video.src = videoUrl;
     return;
   }
-  $('image-status').textContent = 'Читаю изображение…';
+  $('image-status').textContent = uiText('Читаю изображение…');
   try {
     const bitmap = await createImageBitmap(file);
     if (job!==visualGeneration) {
@@ -16838,7 +17309,7 @@ async function loadVisual(file,kind) {
     }
     showVisual(bitmap,bitmap.width,bitmap.height);
   } catch {
-    if (job===visualGeneration) $('image-status').textContent = 'Браузер не смог прочитать изображение.';
+    if (job===visualGeneration) $('image-status').textContent = uiText('Браузер не смог прочитать изображение.');
   }
 }
 function showVideoTime() {
@@ -16878,10 +17349,10 @@ function syncReverseVideoControls() {
   const recording = !!videoReverse?.record;
   const preview = $('reverse-video');
   const record = $('record-reverse-video');
-  preview.textContent = playing && !recording ? 'Остановить обратное видео' : 'Видео задом наперёд';
+  preview.textContent = playing && !recording ? uiText('Остановить обратное видео') : uiText('Видео задом наперёд');
   preview.setAttribute('aria-pressed',playing && !recording);
   preview.disabled = recording;
-  record.textContent = recording ? 'Завершить запись' : 'Записать обратное видео';
+  record.textContent = recording ? uiText('Завершить запись') : uiText('Записать обратное видео');
   record.setAttribute('aria-pressed',recording);
   record.disabled = !recording && !!reverseRecording;
   $('video-reverse-timeline').hidden = !playing;
@@ -16894,7 +17365,7 @@ function stopVideoReverse(capture=true) {
   cancelAnimationFrame(playback.frame);
   if (playback.sound) playback.sound.stop();
   if (playback.recording) stopReverseRecording(playback.recording);
-  else if (playback.record) reverseExportStatus('Запись отменена.');
+  else if (playback.record) reverseExportStatus(uiText('Запись отменена.'));
   syncReverseVideoControls();
   $('video-playback').hidden = true;
   if (capture) captureVideoFrame();
@@ -16934,7 +17405,7 @@ function advanceVideoReverse(playback,now) {
   if (buffer && !playback.sound && time>0 && time<=buffer.duration+.05 && (destination || !video.muted && video.volume>0)) {
     const length = Math.min(time,buffer.duration);
     playback.sound = playAudioBuffer(playback.context,buffer,buffer.duration-length,length,video.muted?0:video.volume,destination);
-    $('video-playback').textContent = 'Видео и звук идут задом наперёд.';
+    $('video-playback').textContent = uiText('Видео и звук идут задом наперёд.');
   }
   playback.frame = requestAnimationFrame(next=>advanceVideoReverse(playback,next));
 }
@@ -16943,7 +17414,7 @@ async function startVideoReverse(record=false) {
   const status = $('video-playback');
   status.hidden = false;
   if (!videoUrl || !duration || !video.videoWidth) {
-    status.textContent = 'Подожди, пока браузер определит длительность видео.';
+    status.textContent = uiText('Подожди, пока браузер определит длительность видео.');
     return;
   }
   const end = Math.max(0,duration-Math.min(.02,duration/2));
@@ -16955,18 +17426,18 @@ async function startVideoReverse(record=false) {
   updateReverseTimeline('video',start,duration);
   video.pause();
   video.currentTime = start;
-  status.textContent = 'Готовлю обратное воспроизведение…';
+  status.textContent = uiText('Готовлю обратное воспроизведение…');
   const sound = prepareVideoReverseSound(playback,duration);
   if (record) {
-    reverseExportStatus('Готовлю запись видео…');
+    reverseExportStatus(uiText('Готовлю запись видео…'));
     const [,ready] = await Promise.all([sound,waitForVideoFrame()]);
     if (playback!==videoReverse) return;
     try {
-      if (!ready) throw Error('Браузер не смог перейти к последнему кадру.');
+      if (!ready) throw Error(uiText('Браузер не смог перейти к последнему кадру.'));
       startReverseRecording(playback);
     } catch (error) {
       stopVideoReverse();
-      reverseExportStatus(error.message || 'Не удалось начать запись обратного видео.');
+      reverseExportStatus(error.message || uiText('Не удалось начать запись обратного видео.'));
       return;
     }
   } else {
@@ -16976,7 +17447,7 @@ async function startVideoReverse(record=false) {
   }
   if (playback!==videoReverse) return;
   playback.began = performance.now();
-  status.textContent = 'Кадры идут в обратном порядке.';
+  status.textContent = uiText('Кадры идут в обратном порядке.');
   playback.frame = requestAnimationFrame(now=>advanceVideoReverse(playback,now));
 }
 $('reverse-video').onclick = () => {
@@ -17028,7 +17499,7 @@ video.addEventListener('ended',captureVideoFrame);
 video.addEventListener('error',()=>{
   if (!videoUrl || !video.error) return;
   closeVisualSource();
-  $('image-status').textContent = 'Видео не открывается в этом браузере. Попробуй MP4 (H.264) или WebM.';
+  $('image-status').textContent = uiText('Видео не открывается в этом браузере. Попробуй MP4 (H.264) или WebM.');
 });
 $('video-seek').onsubmit = event => {
   event.preventDefault();
@@ -17081,7 +17552,7 @@ $('image-scan').onclick = async () => {
     if (generation!==visualGeneration) return;
     if (!ready) {
       clearQr();
-      $('qr-status').textContent = 'Кадр ещё не загрузился. Попробуй снова.';
+      $('qr-status').textContent = uiText('Кадр ещё не загрузился. Попробуй снова.');
       return;
     }
     captureVideoFrame();
@@ -17097,7 +17568,7 @@ $('image-export').onclick = () => {
   const filename = time===null ? 'image-processed.png' : 'frame-'+time.toFixed(3)+'s.png';
   imageCanvas.toBlob(blob=>{
     if (!blob) {
-      $('image-status').textContent = 'Не удалось сохранить PNG.';
+      $('image-status').textContent = uiText('Не удалось сохранить PNG.');
       return;
     }
     downloadBlob(blob,filename);
@@ -17129,7 +17600,7 @@ const spectrum = $('spectrum');
 const MAX_PCM_BYTES = 256_000_000;
 function getAudioContext() {
   const Context = window.AudioContext || window.webkitAudioContext;
-  if (!Context) throw Error('В этом браузере недоступна обработка звука.');
+  if (!Context) throw Error(uiText('В этом браузере недоступна обработка звука.'));
   return audioContext ||= new Context();
 }
 function waitForMediaMetadata(media) {
@@ -17151,10 +17622,10 @@ function audioFitsMemory(duration,rate,channels=2) {
 }
 async function decodeAudioFile(file,duration) {
   const context = getAudioContext();
-  if (!audioFitsMemory(duration,context.sampleRate)) throw Error('Запись слишком длинная для анализа в памяти браузера.');
+  if (!audioFitsMemory(duration,context.sampleRate)) throw Error(uiText('Запись слишком длинная для анализа в памяти браузера.'));
   const buffer = await context.decodeAudioData(await file.arrayBuffer());
   if (!audioFitsMemory(buffer.duration,buffer.sampleRate,buffer.numberOfChannels)) {
-    throw Error('Запись слишком длинная для анализа в памяти браузера.');
+    throw Error(uiText('Запись слишком длинная для анализа в памяти браузера.'));
   }
   return buffer;
 }
@@ -17179,7 +17650,7 @@ async function loadAudio(file) {
   clearFsk();
   $('audio-decoded').textContent = '';
   $('audio-send').replaceChildren();
-  $('audio-status').textContent = 'Читаю аудио…';
+  $('audio-status').textContent = uiText('Читаю аудио…');
   const player = $('player');
   audioUrl = URL.createObjectURL(file);
   player.preload = 'metadata';
@@ -17201,7 +17672,7 @@ async function loadAudio(file) {
     return generation===audioGeneration ? data : null;
   } catch (error) {
     if (generation!==audioGeneration) return;
-    $('audio-status').textContent = error.name==='Error' ? error.message : 'Не удалось обработать аудио. Попробуй WAV, MP3 или OGG.';
+    $('audio-status').textContent = error.name==='Error' ? error.message : uiText('Не удалось обработать аудио. Попробуй WAV, MP3 или OGG.');
     if (player.error) player.hidden = true;
   }
 }
@@ -17302,7 +17773,7 @@ function audioInterval(buffer) {
 }
 function clearSpectrumPoint() {
   spectrumSelection = null;
-  $('spectrum-point').textContent = 'Нажми на спектрограмму, чтобы узнать время и частоту.';
+  $('spectrum-point').textContent = uiText('Нажми на спектрограмму, чтобы узнать время и частоту.');
   $('spectrum-start').hidden = true;
 }
 async function drawSpectrum() {
@@ -17312,8 +17783,8 @@ async function drawSpectrum() {
   const {rate,start,end} = audioInterval(buffer);
   clearSpectrumPoint();
   spectrumPlot = null;
-  if (end<=start) { $('audio-status').textContent='Выбери интервал внутри записи.'; return; }
-  $('audio-status').textContent='Строю спектрограмму…';
+  if (end<=start) { $('audio-status').textContent=uiText('Выбери интервал внутри записи.'); return; }
+  $('audio-status').textContent=uiText('Строю спектрограмму…');
   $('audio-decoded').textContent='';
   $('audio-send').replaceChildren();
   await new Promise(resolve=>setTimeout(resolve,15));
@@ -17352,26 +17823,26 @@ async function drawSpectrum() {
   for(let tick=0;tick<=4;tick++) {
     const y=top+height-(height-1)*tick/4;
     const x=pad+width*tick/4;
-    ctx.fillText(Math.round(limit*tick/4)+' Гц',3,y+4);
-    ctx.fillText(((start+(end-start)*tick/4)/rate).toFixed(2)+' с',Math.min(x-12,canvas.width-47),canvas.height-8);
+    ctx.fillText(Math.round(limit*tick/4)+uiText(' Гц'),3,y+4);
+    ctx.fillText(((start+(end-start)*tick/4)/rate).toFixed(2)+uiText(' с'),Math.min(x-12,canvas.width-47),canvas.height-8);
   }
   canvas.hidden=false;
   $('audio-tools').hidden = false;
   spectrumPlot = {start,end,rate,width,height,pad,top,limit};
-  $('audio-status').textContent=buffer.duration.toFixed(2)+' с · '+rate+' Гц · каналов: '+buffer.numberOfChannels;
+  $('audio-status').textContent=buffer.duration.toFixed(2)+uiText(' с · ')+rate+uiText(' Гц · каналов: ')+buffer.numberOfChannels;
   const toneEnd = Math.min(end,start+rate*120);
   const {dtmf,code}=parseTones(sample,rate,start,toneEnd);
   const labels = [];
-  for (const [label,value] of [['DTMF',dtmf],['Морзе',code]]) {
+  for (const [label,value] of [['DTMF',dtmf],[uiText('Морзе'),code]]) {
     if (!value) continue;
     labels.push(label+': '+value);
     const button=document.createElement('button');
-    button.textContent='Проверить '+label;
+    button.textContent=uiText('Проверить ')+label;
     button.onclick=()=>nextInput(value);
     $('audio-send').append(button);
   }
-  $('audio-decoded').textContent=(labels.length ? 'Возможные сигналы · '+labels.join(' · ') : 'Уверенных совпадений с DTMF или Морзе нет.')+
-    (toneEnd<end?' Автопоиск тонов ограничен первыми 120 с выбранного интервала.':'');
+  $('audio-decoded').textContent=(labels.length ? uiText('Возможные сигналы · ')+labels.join(' · ') : uiText('Уверенных совпадений с DTMF или Морзе нет.'))+
+    (toneEnd<end?uiText(' Автопоиск тонов ограничен первыми 120 с выбранного интервала.'):'');
 }
 spectrum.onclick = event => {
   if (!spectrumPlot) return;
@@ -17383,7 +17854,7 @@ spectrum.onclick = event => {
   spectrumSelection = (start+clamp(x/(width-1),0,1)*(end-start-1))/rate;
   const frequency = (1-clamp(y/(height-1),0,1))*limit;
   $('player').currentTime = spectrumSelection;
-  $('spectrum-point').textContent = spectrumSelection.toFixed(3)+' с · ≈ '+Math.round(frequency)+' Гц';
+  $('spectrum-point').textContent = spectrumSelection.toFixed(3)+uiText(' с · ≈ ')+Math.round(frequency)+uiText(' Гц');
   $('spectrum-start').hidden = false;
 };
 $('spectrum-start').onclick = () => {
@@ -17398,7 +17869,7 @@ function readFsk(sample,rate,start,end,zero,one,baud) {
   const stride = Math.max(1,Math.floor(rate/Math.max(12000,(Math.max(zero,one)+1)*2)));
   const frames = Math.floor(period*.8/stride);
   if (frames<8 || Math.abs(zero-one)/baud<.5) {
-    throw Error('Для этой скорости тоны слишком близки. Проверь частоты и бит/с.');
+    throw Error(uiText('Для этой скорости тоны слишком близки. Проверь частоты и бит/с.'));
   }
   const limit = Math.min(Math.floor((end-start)/period+1e-9),Math.floor(120*baud),$('input').maxLength);
   const weights = [zero,one].map(f=>2*Math.cos(2*Math.PI*f*stride/rate));
@@ -17425,7 +17896,7 @@ $('fsk-form').onsubmit = event => {
   const one = $('fsk-one').valueAsNumber;
   const baud = $('fsk-rate').valueAsNumber;
   if (end<=start || zero===one || Math.max(zero,one)>=rate/2) {
-    $('fsk-status').textContent = 'Выбери интервал и две разные частоты ниже '+rate/2+' Гц.';
+    $('fsk-status').textContent = uiText('Выбери интервал и две разные частоты ниже ')+rate/2+uiText(' Гц.');
     return;
   }
   let result;
@@ -17436,12 +17907,12 @@ $('fsk-form').onsubmit = event => {
     return;
   }
   if (!result.bits) {
-    $('fsk-status').textContent = 'Интервал короче одного бита.';
+    $('fsk-status').textContent = uiText('Интервал короче одного бита.');
     return;
   }
   const unknown = result.bits.match(/\?/g)?.length || 0;
-  $('fsk-status').textContent = 'Битов: '+result.bits.length+(unknown?' · «?» — неуверенных: '+unknown:'')+
-    (result.truncated?' · обработано начало интервала.':'');
+  $('fsk-status').textContent = uiText('Битов: ')+result.bits.length+(unknown?uiText(' · «?» — неуверенных: ')+unknown:'')+
+    (result.truncated?uiText(' · обработано начало интервала.'):'');
   $('fsk-bits').textContent = result.bits.match(/.{1,8}/g).join(' ');
   $('fsk-bits').hidden = false;
   $('fsk-send').hidden = false;
@@ -17490,7 +17961,7 @@ function updateReverseTimeline(kind,seconds,duration) {
   slider.setAttribute('aria-valuetext',label);
 }
 function setReverseAudioButton(playing) {
-  $('reverse-audio').textContent = playing ? 'Остановить обратное воспроизведение' : 'Проиграть задом наперёд';
+  $('reverse-audio').textContent = playing ? uiText('Остановить обратное воспроизведение') : uiText('Проиграть задом наперёд');
   $('reverse-audio').setAttribute('aria-pressed',playing);
 }
 function stopReverse() {
@@ -17529,7 +18000,7 @@ $('reverse-audio').onclick = async () => {
   const original = audioBuffer;
   const status = $('audio-playback');
   setReverseAudioButton(true);
-  status.textContent = 'Готовлю обратное воспроизведение…';
+  status.textContent = uiText('Готовлю обратное воспроизведение…');
   status.hidden = false;
   try {
     const context = getAudioContext();
@@ -17538,12 +18009,12 @@ $('reverse-audio').onclick = async () => {
     $('player').pause();
     reversedAudio ||= reverseAudioBuffer(context,original);
     playReversedAudioAt(context,reversedAudio.duration);
-    status.textContent = 'Звук играет задом наперёд.';
+    status.textContent = uiText('Звук играет задом наперёд.');
   } catch {
     if (job!==reverseAudioJob) return;
     stopReverse();
     status.hidden = false;
-    status.textContent = 'Не удалось запустить обратный звук в этом браузере.';
+    status.textContent = uiText('Не удалось запустить обратный звук в этом браузере.');
   }
 };
 $('audio-reverse-position').oninput = event => {
@@ -17681,29 +18152,29 @@ async function transcribeMorse(kind,getAudio,isCurrent,getInterval) {
   control('').disabled = true;
   status.hidden = false;
   result.hidden = actions.hidden = true;
-  status.textContent = 'Ищу тон и измеряю длительность сигналов…';
+  status.textContent = uiText('Ищу тон и измеряю длительность сигналов…');
   try {
     const audio = await getAudio();
     await new Promise(resolve=>setTimeout(resolve,20));
     if (!isCurrent()) return;
     const {start,end} = getInterval(audio);
     if (end<=start) {
-      status.textContent = 'Выбери интервал внутри записи.';
+      status.textContent = uiText('Выбери интервал внутри записи.');
       return;
     }
     const limit = Math.min(end,start+audio.sampleRate*120);
     const found = analyzeMorseSignal(audio,start,limit,frequency,dot,sensitivity);
     if (!found) {
-      status.textContent = 'Последовательность сигналов не выделилась. Попробуй указать частоту тона, длительность точки или изменить порог.';
+      status.textContent = uiText('Последовательность сигналов не выделилась. Попробуй указать частоту тона, длительность точки или изменить порог.');
       return;
     }
-    status.textContent = 'Тон ≈ '+found.frequency+' Гц · точка ≈ '+found.dot+' мс'+
-      (limit<end?' · проверены первые 120 с выбранного участка':'')+
-      (found.timing>.4?' · возможны ошибки':'');
+    status.textContent = uiText('Тон ≈ ')+found.frequency+uiText(' Гц · точка ≈ ')+found.dot+uiText(' мс')+
+      (limit<end?uiText(' · проверены первые 120 с выбранного участка'):'')+
+      (found.timing>.4?uiText(' · возможны ошибки'):'');
     result.value = found.code;
     result.hidden = actions.hidden = false;
   } catch (error) {
-    if (isCurrent()) status.textContent = error.name==='Error' ? error.message : 'Браузер не смог прочитать звуковую дорожку.';
+    if (isCurrent()) status.textContent = error.name==='Error' ? error.message : uiText('Браузер не смог прочитать звуковую дорожку.');
   } finally {
     if (isCurrent()) control('').disabled = false;
   }
@@ -17790,10 +18261,10 @@ async function keepWebmSegmentStreaming(blob) {
   return new Blob([...parts,blob.slice(cursor)],{type:blob.type});
 }
 async function finishMediaFile(session,basename) {
-  if (session.error || !session.parts.length) throw Error('Не удалось сохранить запись.');
+  if (session.error || !session.parts.length) throw Error(uiText('Не удалось сохранить запись.'));
   const type = (session.parts[0].type || session.recorder.mimeType).split(';')[0].toLowerCase();
   const extension = ({'video/webm':'webm','video/mp4':'mp4'})[type];
-  if (!extension) throw Error('Браузер записал файл в неподдерживаемом формате.');
+  if (!extension) throw Error(uiText('Браузер записал файл в неподдерживаемом формате.'));
   const duration = Math.max(1,(session.stopped||performance.now())-session.started);
   let blob = new Blob(session.parts,{type});
   session.parts = [];
@@ -17801,7 +18272,7 @@ async function finishMediaFile(session,basename) {
     const fixed = await ysFixWebmDuration(blob,duration,{logger:false});
     blob = await keepWebmSegmentStreaming(fixed);
   }
-  if (blob.size>MAX_FILE_BYTES) throw Error('Запись превысила 200 МБ. Попробуй записать более короткий фрагмент.');
+  if (blob.size>MAX_FILE_BYTES) throw Error(uiText('Запись превысила 200 МБ. Попробуй записать более короткий фрагмент.'));
   const file = new File([blob],basename+'.'+extension,{type});
   await inspectFile(file,['video']);
   return file;
@@ -17847,18 +18318,18 @@ function drawReverseRecordFrame(session) {
 }
 function startReverseRecording(playback) {
   if (typeof MediaRecorder==='undefined' || !HTMLCanvasElement.prototype.captureStream) {
-    throw Error('Этот браузер не умеет записывать кадры из плеера.');
+    throw Error(uiText('Этот браузер не умеет записывать кадры из плеера.'));
   }
   const canvas = document.createElement('canvas');
   const scale = Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
   canvas.width = Math.max(2,Math.round(video.videoWidth*scale/2)*2);
   canvas.height = Math.max(2,Math.round(video.videoHeight*scale/2)*2);
   const canvasContext = canvas.getContext('2d');
-  if (!canvasContext) throw Error('Не удалось подготовить кадры для записи.');
+  if (!canvasContext) throw Error(uiText('Не удалось подготовить кадры для записи.'));
   const stream = canvas.captureStream(25);
   try {
     const [videoTrack] = stream.getVideoTracks();
-    if (!videoTrack) throw Error('Не удалось захватить кадры для записи.');
+    if (!videoTrack) throw Error(uiText('Не удалось захватить кадры для записи.'));
     const destination = playback.buffer && playback.context.createMediaStreamDestination();
     if (destination) for (const track of destination.stream.getAudioTracks()) stream.addTrack(track);
     const session = createVideoRecording(stream,4_000_000);
@@ -17878,7 +18349,7 @@ function startReverseRecording(playback) {
     resetReverseExport();
     video.controls = false;
     drawReverseRecordFrame(session);
-    reverseExportStatus('Идёт запись · '+canvas.width+' × '+canvas.height+' px');
+    reverseExportStatus(uiText('Идёт запись · ')+canvas.width+' × '+canvas.height+' px');
   } catch (error) {
     turnOffStream(stream);
     throw error;
@@ -17888,7 +18359,7 @@ function stopReverseRecording(session) {
   session.stopped = performance.now();
   video.controls = true;
   if (session.recorder.state==='inactive') return;
-  reverseExportStatus('Сохраняю обратное видео…');
+  reverseExportStatus(uiText('Сохраняю обратное видео…'));
   session.recorder.stop();
 }
 async function finishReverseRecording(session) {
@@ -17899,9 +18370,9 @@ async function finishReverseRecording(session) {
     reverseRecordingUrl = URL.createObjectURL(file);
     reverseRecordedPlayer.src = reverseRecordingUrl;
     $('reverse-export-result').hidden = false;
-    reverseExportStatus((session.limited?'Достигнут лимит 200 МБ. ':'')+'Обратное видео готово.');
+    reverseExportStatus((session.limited?uiText('Достигнут лимит 200 МБ. '):'')+uiText('Обратное видео готово.'));
   } catch (error) {
-    reverseExportStatus(error.message || 'Не удалось сохранить обратное видео.');
+    reverseExportStatus(error.message || uiText('Не удалось сохранить обратное видео.'));
   } finally {
     reverseRecording = null;
     syncReverseVideoControls();
@@ -17922,19 +18393,19 @@ function archivePath(name,directory=false) {
 let archiveFile, archiveTask, archiveZip, currentArchiveFormat;
 const archiveParents = [];
 const archiveMessages = {
-  ARCHIVE_SIZE:'Архив или его содержимое превышает 200 МБ.',
-  ARCHIVE_VARIANT:'Эта разновидность архива или метод сжатия не поддерживается.',
-  ARCHIVE_ZIP_PASSWORD:'Защищённый ZIP можно просмотреть списком. Открытие его зашифрованных файлов пока недоступно.',
-  ARCHIVE_VOLUMES:'Поддерживаются архивы из одного файла.',
-  ARCHIVE_ENTRIES:'В архиве больше 2000 записей.',
-  ARCHIVE_ENTRY:'Не удалось извлечь файл из архива.',
-  ARCHIVE_EMPTY:'В архиве нет файлов для ZIP.',
-  ARCHIVE_PATH:'В архиве есть небезопасные или совпадающие пути. ZIP не собран.',
-  ARCHIVE_ZIP_SIZE:'Готовый ZIP превышает 200 МБ.',
-  ERAR_MISSING_PASSWORD:'Для этого архива нужен пароль.',
-  ERAR_BAD_PASSWORD:'Неверный пароль.',
-  ERAR_BAD_DATA:'Архив повреждён или пароль неверный.',
-  ERAR_NO_MEMORY:'Браузеру не хватило памяти для распаковки.'
+  ARCHIVE_SIZE:uiText('Архив или его содержимое превышает 200 МБ.'),
+  ARCHIVE_VARIANT:uiText('Эта разновидность архива или метод сжатия не поддерживается.'),
+  ARCHIVE_ZIP_PASSWORD:uiText('Защищённый ZIP можно просмотреть списком. Открытие его зашифрованных файлов пока недоступно.'),
+  ARCHIVE_VOLUMES:uiText('Поддерживаются архивы из одного файла.'),
+  ARCHIVE_ENTRIES:uiText('В архиве больше 2000 записей.'),
+  ARCHIVE_ENTRY:uiText('Не удалось извлечь файл из архива.'),
+  ARCHIVE_EMPTY:uiText('В архиве нет файлов для ZIP.'),
+  ARCHIVE_PATH:uiText('В архиве есть небезопасные или совпадающие пути. ZIP не собран.'),
+  ARCHIVE_ZIP_SIZE:uiText('Готовый ZIP превышает 200 МБ.'),
+  ERAR_MISSING_PASSWORD:uiText('Для этого архива нужен пароль.'),
+  ERAR_BAD_PASSWORD:uiText('Неверный пароль.'),
+  ERAR_BAD_DATA:uiText('Архив повреждён или пароль неверный.'),
+  ERAR_NO_MEMORY:uiText('Браузеру не хватило памяти для распаковки.')
 };
 
 function archiveStatus(message) {
@@ -17967,7 +18438,7 @@ function loadArchive(file,format,nested=false,back=false) {
   if (nested && archiveFile) {
     const retained = archiveParents.reduce((size,parent)=>size+parent.file.size,archiveFile.size);
     if (archiveParents.length>=4 || retained+file.size>MAX_FILE_BYTES) {
-      archiveStatus('Вложенный архив превышает лимит глубины или общий лимит 200 МБ.');
+      archiveStatus(uiText('Вложенный архив превышает лимит глубины или общий лимит 200 МБ.'));
       return;
     }
     archiveParents.push({file:archiveFile,format:currentArchiveFormat});
@@ -17980,7 +18451,7 @@ function loadArchive(file,format,nested=false,back=false) {
   $('archive-password').value = '';
   $('archive-entries').replaceChildren();
   archiveControls(false);
-  archiveStatus(file.name+' · '+(file.size/1_000_000).toFixed(2)+' МБ.'+(format==='rar'?' Введи пароль для защищённого RAR.':''));
+  archiveStatus(file.name+' · '+(file.size/1_000_000).toFixed(2)+uiText(' МБ.')+(format==='rar'?uiText(' Введи пароль для защищённого RAR.'):''));
 }
 function showArchiveEntries(entries) {
   const frequency = new Map();
@@ -17995,7 +18466,7 @@ function showArchiveEntries(entries) {
     name.textContent = entry.name.slice(0,1024);
     const info = document.createElement('span');
     info.className = 'sub';
-    info.textContent = (entry.encrypted?'С паролем · ':'')+entry.size.toLocaleString('ru')+' Б';
+    info.textContent = (entry.encrypted?uiText('С паролем · '):'')+entry.size.toLocaleString(uiLanguage)+uiText(' Б');
     const label = document.createElement('div');
     label.append(name,document.createElement('br'),info);
     row.append(label);
@@ -18003,18 +18474,18 @@ function showArchiveEntries(entries) {
     if (!entry.blocked && safeArchiveBasename(entry.name) && frequency.get(entry.name)===1) {
       const open = document.createElement('button');
       open.type = 'button';
-      open.textContent = 'Открыть';
-      open.setAttribute('aria-label','Открыть '+entry.name);
+      open.textContent = uiText('Открыть');
+      open.setAttribute('aria-label',uiText('Открыть ')+entry.name);
       open.onclick = () => runArchiveTask('file',index);
       row.append(open);
       openable++;
     } else if (entry.blocked) {
-      info.textContent += ' · только список';
+      info.textContent += uiText(' · только список');
     }
     rows.append(row);
   });
   $('archive-entries').replaceChildren(rows);
-  archiveStatus(count ? 'Файлов в архиве: '+count+' · можно открыть: '+openable+'.' : 'В архиве нет файлов.');
+  archiveStatus(count ? uiText('Файлов в архиве: ')+count+uiText(' · можно открыть: ')+openable+'.' : uiText('В архиве нет файлов.'));
 }
 function runArchiveTask(mode,selection) {
   if (!archiveFile || archiveTask) return;
@@ -18023,7 +18494,7 @@ function runArchiveTask(mode,selection) {
     archiveZip = null;
     $('archive-save-zip').hidden = true;
   }
-  archiveStatus({list:'Читаю список файлов…',file:'Распаковываю файл…',zip:'Собираю ZIP без пароля…'}[mode]);
+  archiveStatus({list:uiText('Читаю список файлов…'),file:uiText('Распаковываю файл…'),zip:uiText('Собираю ZIP без пароля…')}[mode]);
   const code = $('rar-worker-code').textContent;
   const url = URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
   let worker;
@@ -18037,36 +18508,36 @@ function runArchiveTask(mode,selection) {
     job.timer = setTimeout(()=>{
       if (archiveTask!==job) return;
       endArchiveTask();
-      archiveStatus('Распаковка заняла слишком много времени.');
+      archiveStatus(uiText('Распаковка заняла слишком много времени.'));
     },mode==='zip'?90_000:45_000);
     worker.onmessage = async event => {
       if (archiveTask!==job) return;
       endArchiveTask();
       const result = event.data;
       if (result.error) {
-        archiveStatus(archiveMessages[result.error] || 'Архив не открылся. Проверь формат и пароль, если он задан.');
+        archiveStatus(archiveMessages[result.error] || uiText('Архив не открылся. Проверь формат и пароль, если он задан.'));
       } else if (result.entries) {
         showArchiveEntries(result.entries);
       } else if (result.zip instanceof Blob) {
         const basename = archiveFile.name.replace(/\.rar$/i,'').slice(0,140) || 'archive';
-        archiveZip = new File([result.zip],basename+'-без-пароля.zip',{type:'application/zip'});
+        archiveZip = new File([result.zip],basename+uiText('-без-пароля.zip'),{type:'application/zip'});
         $('archive-save-zip').hidden = false;
-        archiveStatus('ZIP без пароля готов · '+(archiveZip.size/1_000_000).toFixed(2)+' МБ.');
+        archiveStatus(uiText('ZIP без пароля готов · ')+(archiveZip.size/1_000_000).toFixed(2)+uiText(' МБ.'));
       } else {
         const name = safeArchiveBasename(result.entry.name);
         const payload = result.extracted || result.bytes;
         if (!name || !payload || (payload.size ?? payload.byteLength)>MAX_FILE_BYTES) {
-          archiveStatus('Этот файл нельзя открыть.');
+          archiveStatus(uiText('Этот файл нельзя открыть.'));
           return;
         }
-        archiveStatus('Файл извлечён.');
+        archiveStatus(uiText('Файл извлечён.'));
         await dispatchFile(new File([payload],name),undefined,true);
       }
     };
     worker.onerror = () => {
       if (archiveTask!==job) return;
       endArchiveTask();
-      archiveStatus('Браузер не смог запустить распаковку архива.');
+      archiveStatus(uiText('Браузер не смог запустить распаковку архива.'));
     };
     worker.postMessage({file:archiveFile,format:currentArchiveFormat,password:$('archive-password').value,wasmBinary,limit:MAX_FILE_BYTES,mode,selection},[wasmBinary]);
   } catch {
@@ -18075,7 +18546,7 @@ function runArchiveTask(mode,selection) {
       worker?.terminate();
       URL.revokeObjectURL(url);
     }
-    archiveStatus('В этом браузере недоступна распаковка архива.');
+    archiveStatus(uiText('В этом браузере недоступна распаковка архива.'));
   }
 }
 $('archive-form').onsubmit = event => {
@@ -18088,7 +18559,7 @@ $('archive-save-zip').onclick = () => {
 };
 $('archive-cancel').onclick = () => {
   endArchiveTask();
-  archiveStatus('Распаковка отменена.');
+  archiveStatus(uiText('Распаковка отменена.'));
 };
 
 $('archive-back').onclick = () => {
@@ -18176,19 +18647,19 @@ function typedText(bytes,truncated) {
   try {
     value = new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:truncated});
   } catch {
-    throw Error('Текстовый файл должен быть в UTF-8 или UTF-16 с меткой порядка байтов.');
+    throw Error(uiText('Текстовый файл должен быть в UTF-8 или UTF-16 с меткой порядка байтов.'));
   }
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) throw Error('Файл содержит двоичные данные. Открытие остановлено.');
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) throw Error(uiText('Файл содержит двоичные данные. Открытие остановлено.'));
   return value;
 }
 async function inspectFile(file,allowedKinds) {
-  if (file.size>MAX_FILE_BYTES) throw Error('Файл больше 200 МБ.');
-  if (!file.size) throw Error('Файл пуст.');
+  if (file.size>MAX_FILE_BYTES) throw Error(uiText('Файл больше 200 МБ.'));
+  if (!file.size) throw Error(uiText('Файл пуст.'));
   const ext = extensionOf(file.name);
   let kind = kindByExtension.get(ext);
   if (!kind && !ext && file.type==='text/plain') kind = 'text';
   if (!kind) {
-    if (allowedKinds) throw Error('Формат файла запрещён или не поддерживается.');
+    if (allowedKinds) throw Error(uiText('Формат файла запрещён или не поддерживается.'));
     const bytes = new Uint8Array(await file.slice(0,512).arrayBuffer());
     const format = ['rar','zip','gzip'].find(type=>matchesArchiveSignature(type,bytes)) || (asciiAt(bytes,'ustar',257)?'tar':null);
     return format ? {kind:'archive',format} : {kind:'preview'};
@@ -18198,13 +18669,13 @@ async function inspectFile(file,allowedKinds) {
     if (file.type.startsWith('audio/') || (allowedKinds?.length===1 && allowedKinds[0]==='audio')) kind = 'audio';
     else if (file.type.startsWith('video/')) kind = 'video';
   }
-  if (allowedKinds && !allowedKinds.includes(kind)) throw Error('Этот файл подходит для другой вкладки.');
+  if (allowedKinds && !allowedKinds.includes(kind)) throw Error(uiText('Этот файл подходит для другой вкладки.'));
 
   const readSize = kind==='text' ? TEXT_PREVIEW_BYTES : 4096;
   const bytes = new Uint8Array(await file.slice(0,readSize).arrayBuffer());
   if (kind==='text') return {kind,value:typedText(bytes,file.size>bytes.length),truncated:file.size>bytes.length};
   if (kind==='archive' && matchesArchiveSignature(archiveFormat(ext),bytes)) return {kind,format:archiveFormat(ext)};
-  if (!matchesFileSignature(ext,bytes)) throw Error('Содержимое файла не совпадает с его форматом.');
+  if (!matchesFileSignature(ext,bytes)) throw Error(uiText('Содержимое файла не совпадает с его форматом.'));
   return {kind};
 }
 async function dispatchFile(file,allowedKinds,nested=false) {
@@ -18226,7 +18697,7 @@ async function dispatchFile(file,allowedKinds,nested=false) {
         break;
       case 'text':
         nextInput(result.value);
-        if (result.truncated || result.value.length>$('input').maxLength) $('status').textContent+=' Проверено начало файла.';
+        if (result.truncated || result.value.length>$('input').maxLength) $('status').textContent+=uiText(' Проверено начало файла.');
         break;
       case 'archive':
         tab('archive');
@@ -18240,7 +18711,7 @@ async function dispatchFile(file,allowedKinds,nested=false) {
   } catch (error) {
     if (job===fileSelection) {
       if (nested && file.size<=MAX_FILE_BYTES) openFilePreview(file);
-      else fileNotice(error.message || 'Не удалось прочитать файл.');
+      else fileNotice(error.message || uiText('Не удалось прочитать файл.'));
     }
     return false;
   }
@@ -18306,11 +18777,11 @@ async function renderFilePreview() {
   const text = new TextDecoder().decode(bytes);
   const value = mode==='hex' ? previewHex(bytes,offset) : mode==='strings' ?
     (text.match(/[\p{L}\p{N}\p{P}\p{S} ]{4,}/gu)||[]).join('\n') : text;
-  $('file-preview-value').textContent = value || (bytes.length ? 'Читаемые строки не найдены.' : 'Пустой блок.');
+  $('file-preview-value').textContent = value || (bytes.length ? uiText('Читаемые строки не найдены.') : uiText('Пустой блок.'));
   $('file-preview-next').disabled = offset+bytes.length>=file.size;
   $('file-preview-send').disabled = !value;
   $('file-preview-send').onclick = () => nextInput(value);
-  $('file-preview-info').textContent = file.name+' · '+file.size.toLocaleString('ru')+' Б · байты '+offset+'–'+(offset+bytes.length)+' (конец блока исключён)';
+  $('file-preview-info').textContent = file.name+' · '+file.size.toLocaleString(uiLanguage)+uiText(' Б · байты ')+offset+'–'+(offset+bytes.length)+uiText(' (конец блока исключён)');
 }
 async function openFilePreview(file) {
   queueFileScan(file);
@@ -18336,7 +18807,7 @@ $('file-preview-input').onchange = event => {
   const [file] = event.target.files;
   event.target.value = '';
   if (!file) return;
-  fileNotice(file.size>MAX_FILE_BYTES ? 'Файл больше 200 МБ.' : '');
+  fileNotice(file.size>MAX_FILE_BYTES ? uiText('Файл больше 200 МБ.') : '');
   if (file.size<=MAX_FILE_BYTES) openFilePreview(file);
 };
 $('file-preview-mode').onchange = renderFilePreview;
@@ -18352,16 +18823,16 @@ const pendingScans = new Map();
 const scanList = $('file-scan-results');
 
 function updateScanSummary() {
-  $('file-scan-pending').textContent = pendingScans.size ? ' · проверяется: '+pendingScans.size : '';
+  $('file-scan-pending').textContent = pendingScans.size ? uiText(' · проверяется: ')+pendingScans.size : '';
 }
 function finishScan(id,result) {
   const row = pendingScans.get(id);
   if (!row) return;
   pendingScans.delete(id);
   row.classList.toggle('file-status',!!result.test || !!result.notes?.length);
-  const status = result.failed ? 'Проверка не завершилась.' :
-    result.test ? 'Обнаружена тестовая сигнатура EICAR.' :
-    result.notes.length ? result.notes.join(' · ') : 'Совпадений с проверяемыми признаками нет.';
+  const status = result.failed ? uiText('Проверка не завершилась.') :
+    result.test ? uiText('Обнаружена тестовая сигнатура EICAR.') :
+    result.notes.length ? result.notes.map(uiText).join(' · ') : uiText('Совпадений с проверяемыми признаками нет.');
   row.lastElementChild.textContent = status;
   row.dataset.finished = 'true';
   const finished = scanList.querySelectorAll('[data-finished]');
@@ -18392,7 +18863,7 @@ function queueFileScan(file) {
   const name = document.createElement('bdi');
   name.textContent = file.name;
   const status = document.createElement('span');
-  status.textContent = 'Проверяю…';
+  status.textContent = uiText('Проверяю…');
   row.append(name,document.createTextNode(' · '),status);
   scanList.prepend(row);
   const id = ++scanNumber;
@@ -18415,7 +18886,7 @@ function syncFragmentControls() {
   $('listen-fragment').disabled = fragmentJob ? !recording : !displaySession?.hasAudio;
   $('listen-analyze').disabled = $('listen-download').disabled = !recording && !capturedClip;
 }
-function stopDisplayCapture(message='Захват остановлен.') {
+function stopDisplayCapture(message=uiText('Захват остановлен.')) {
   const session = displaySession;
   if (!session) return;
   displaySession = null;
@@ -18426,7 +18897,7 @@ function stopDisplayCapture(message='Захват остановлен.') {
   captureVideo.pause();
   captureVideo.srcObject = null;
   captureVideo.hidden = true;
-  $('capture-pause').textContent = 'Пауза';
+  $('capture-pause').textContent = uiText('Пауза');
   $('listen-level').value = 0;
   $('capture-start').disabled = false;
   $('capture-stop').disabled = $('capture-controls').hidden = true;
@@ -18458,7 +18929,7 @@ function showLiveSpectrum(session,context,tracks) {
   const step = 3;
   const strip = liveSpectrumContext.createImageData(step,height);
   const limit = Math.min(12000,context.sampleRate/2);
-  $('listen-frequency').textContent = 'Сверху '+(limit/1000)+' кГц · снизу 0 Гц';
+  $('listen-frequency').textContent = uiText('Сверху ')+(limit/1000)+uiText(' кГц · снизу 0 Гц');
   liveSpectrumContext.clearRect(0,0,width,height);
   liveSpectrum.hidden = false;
   session.timer = setInterval(()=>{
@@ -18484,13 +18955,13 @@ async function startDisplayCapture() {
   if (displaySession) return;
   const status = $('capture-status');
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    status.textContent = 'В этом браузере захват экрана недоступен. Попробуй Chrome или Edge на компьютере.';
+    status.textContent = uiText('В этом браузере захват экрана недоступен. Попробуй Chrome или Edge на компьютере.');
     return;
   }
   const session = {};
   displaySession = session;
   $('capture-start').disabled = true;
-  status.textContent = 'Выбери источник в окне браузера.';
+  status.textContent = uiText('Выбери источник в окне браузера.');
   try {
     let context;
     try {
@@ -18515,7 +18986,7 @@ async function startDisplayCapture() {
           session.source?.disconnect();
           session.source = null;
           if (fragmentJob?.recorder.state==='recording') finishActiveFragment();
-          $('listen-status').textContent = 'Передача звука остановилась.';
+          $('listen-status').textContent = uiText('Передача звука остановилась.');
           $('listen-level').value = 0;
           syncFragmentControls();
         }
@@ -18527,21 +18998,21 @@ async function startDisplayCapture() {
     await captureVideo.play();
     if (displaySession!==session) return;
     $('capture-controls').hidden = false;
-    status.textContent = 'Захват идёт.';
+    status.textContent = uiText('Захват идёт.');
     const tracks = stream.getAudioTracks();
     session.hasAudio = tracks.length>0;
     if (session.hasAudio) {
       if (context?.state==='running') showLiveSpectrum(session,context,tracks);
-      $('listen-status').textContent = 'Звук поступает из выбранного источника.';
+      $('listen-status').textContent = uiText('Звук поступает из выбранного источника.');
       startListenFragment();
     } else {
-      $('listen-status').textContent = 'Источник передал только изображение. Для звука включи «Поделиться звуком» при выборе вкладки.';
+      $('listen-status').textContent = uiText('Источник передал только изображение. Для звука включи «Поделиться звуком» при выборе вкладки.');
     }
     syncFragmentControls();
   } catch (error) {
     if (displaySession!==session) return;
-    stopDisplayCapture(error.name==='NotAllowedError'?'Доступ к источнику не был предоставлен.':
-      'Захват недоступен для этого источника. Попробуй выбрать вкладку браузера.');
+    stopDisplayCapture(error.name==='NotAllowedError'?uiText('Доступ к источнику не был предоставлен.'):
+      uiText('Захват недоступен для этого источника. Попробуй выбрать вкладку браузера.'));
   }
 }
 $('capture-start').onclick = startDisplayCapture;
@@ -18551,7 +19022,7 @@ $('capture-pause').onclick = async () => {
   if (captureVideo.paused) {
     try { await captureVideo.play(); } catch { return; }
   } else captureVideo.pause();
-  $('capture-pause').textContent = captureVideo.paused?'Продолжить':'Пауза';
+  $('capture-pause').textContent = captureVideo.paused?uiText('Продолжить'):uiText('Пауза');
 };
 $('capture-frame').onclick = () => {
   if (!captureVideo.videoWidth || captureVideo.readyState<2) return;
@@ -18582,7 +19053,7 @@ async function finishListenFragment(fragment) {
   clearTimeout(fragment.timer);
   if (fragmentJob!==fragment || fragment.finishing) return;
   fragment.finishing = true;
-  $('listen-fragment-status').textContent = 'Подготавливаю звуковой фрагмент…';
+  $('listen-fragment-status').textContent = uiText('Подготавливаю звуковой фрагмент…');
   syncFragmentControls();
   try {
     const type = (fragment.parts[0]?.type || fragment.recorder.mimeType || '').split(';')[0];
@@ -18596,14 +19067,14 @@ async function finishListenFragment(fragment) {
     const file = new File([blob],'captured-audio.'+extension,{type});
     await inspectFile(file,['audio']);
     capturedClip = file;
-    $('listen-fragment-status').textContent = 'Фрагмент готов.';
+    $('listen-fragment-status').textContent = uiText('Фрагмент готов.');
     for (const action of fragment.actions) useCapturedClip(action,file);
   } catch {
     capturedClip = null;
-    $('listen-fragment-status').textContent = 'Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.';
+    $('listen-fragment-status').textContent = uiText('Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.');
   } finally {
     fragmentJob = null;
-    $('listen-fragment').textContent = 'Начать фрагмент';
+    $('listen-fragment').textContent = uiText('Начать фрагмент');
     syncFragmentControls();
   }
 }
@@ -18635,12 +19106,12 @@ function startListenFragment() {
     recorder.start(500);
     fragmentJob = fragment;
     capturedClip = null;
-    $('listen-fragment').textContent = 'Завершить фрагмент';
-    $('listen-fragment-status').textContent = 'Записывается фрагмент до двух минут.';
+    $('listen-fragment').textContent = uiText('Завершить фрагмент');
+    $('listen-fragment-status').textContent = uiText('Записывается фрагмент до двух минут.');
     fragment.timer = setTimeout(finishActiveFragment,120_000);
     syncFragmentControls();
   } catch {
-    $('listen-fragment-status').textContent = 'Браузер не поддерживает сохранение фрагмента.';
+    $('listen-fragment-status').textContent = uiText('Браузер не поддерживает сохранение фрагмента.');
   }
 }
 $('listen-fragment').onclick = () => {
@@ -18651,5 +19122,7 @@ $('listen-analyze').onclick = () => finishActiveFragment('analyze');
 $('listen-download').onclick = () => finishActiveFragment('download');
 window.addEventListener('pagehide',()=>stopDisplayCapture());
 
+
+});
 </script>
 </html>

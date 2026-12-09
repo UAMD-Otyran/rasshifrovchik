@@ -84,7 +84,7 @@ const pageLanguage = lookupLanguage();
 <label for="input">Текст подсказки</label>
 <p class="sub">Не знаешь шифр? Вставь подсказку или выбери пример ниже.</p>
 <textarea id="input" maxlength="24000" spellcheck="false" placeholder="Например, 01001000 01001001"></textarea>
-<div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
+<div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label class="inline-check"><input type="checkbox" id="chain-toggle" aria-controls="chain-panel"> <span>Автоматические цепочки</span></label><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
 <div class="row media-controls"><span class="sub">Примеры</span><button data-example="01001000 01001001">Двоичный</button><button data-example="... --- ...">Морзе</button><button data-example="0J/RgNC40LLQtdGC">Base64</button><button data-example="LXFOPVEFRNHR" data-key="LEMON">Виженер</button>
 <button type="button" data-example="1 2&#10;3 4">Матрицы</button>
 <button type="button" data-example="3‡0† 2?3">Золотой жук</button>
@@ -154,6 +154,11 @@ const pageLanguage = lookupLanguage();
 </details>
 <details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», пляшущих человечков, семафор, ноты, цветовые полосы резисторов, ADFGX, ADFGVX, шифр нигилистов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, числовые матрицы, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
 </div>
+<section id="chain-panel" hidden aria-labelledby="chain-heading">
+<div class="row"><h2 id="chain-heading">Цепочки расшифровки</h2><button type="button" data-example="Li4uIC0tLSAuLi4=">Пример цепочки</button></div>
+<p class="sub" id="chain-status" role="status"></p>
+<div class="grid" id="chain-results"></div>
+</section>
 <p id="status" role="status">Результаты появятся здесь.</p>
 <div class="grid" id="results"></div>
 </section>
@@ -15619,6 +15624,13 @@ self.onmessage = async ({data:{id,file}}) => {
 <script>
 pageLanguage.then(function initializeDecoder(uiLanguage) {
 const messages = {
+  "Автоматические цепочки": ["Автоматичні ланцюжки","Automatic decoding chains","Otomatik çözüm zincirleri"],
+  "Цепочки расшифровки": ["Ланцюжки розшифровки","Decoding chains","Çözüm zincirleri"],
+  "Пример цепочки": ["Приклад ланцюжка","Chain example","Zincir örneği"],
+  "Вставь подсказку или выбери пример цепочки.": ["Встав підказку або вибери приклад ланцюжка.","Paste a clue or choose the chain example.","Bir ipucu yapıştır veya zincir örneğini seç."],
+  "Для поиска цепочек выбери фрагмент до 4096 символов.": ["Для пошуку ланцюжків вибери фрагмент до 4096 символів.","Choose a passage of up to 4096 characters to search for chains.","Zincir aramak için en fazla 4096 karakterlik bir metin seç."],
+  "Цепочек с распознаваемым следующим шагом не найдено.": ["Ланцюжків із розпізнаваним наступним кроком не знайдено.","No chains with a recognizable next step found.","Sonraki adımı tanınabilen bir zincir bulunamadı."],
+  "Показано цепочек: ": ["Показано ланцюжків: ","Chains shown: ","Gösterilen zincir sayısı: "],
   "Расшифровчик": ["Розшифровувач","Decoder","Şifre çözücü"],
   "Вставь подсказку или перетащи файл. Подходящие декодеры запустятся автоматически.": ["Встав підказку або перетягни файл. Відповідні декодери запустяться автоматично.","Paste a clue or drop a file. Matching decoders will run automatically.","İpucunu yapıştır veya dosyayı buraya bırak. Uygun çözücüler otomatik çalışır."],
   "Текст": ["Текст","Text","Metin"],
@@ -16312,25 +16324,26 @@ function decodeNotes(input) {
   }
   return [];
 }
-function decodeText(raw, key) {
+function decodeText(raw, key, layersOnly = false) {
   const input = raw.trim();
   if (!input) return [];
   const results = [];
-  function add(name, value, rank = 1) {
+  function add(name, value, rank = 1, layer = false) {
+    if (layersOnly && !layer) return;
     if (typeof value !== 'string' || !value.trim() || value === input || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(value)) return;
-    results.push({name,value,rank});
+    results.push({name,value,rank,layer});
   }
-  function attempt(name, fn, rank) {
-    try { add(name,fn(),rank); } catch {}
+  function attempt(name, fn, rank, layer = false) {
+    try { add(name,fn(),rank,layer); } catch {}
   }
-  for (const [label,value] of detectMatrixResults(input)) add(uiText('Матрицы · ')+label,value,7);
+  for (const [label,value] of (layersOnly ? [] : detectMatrixResults(input))) add(uiText('Матрицы · ')+label,value,7);
   const pigpenTokens = input.match(/[┘┴└┤□├┐┬┌∨><∧][·•.]?|[^\s]/gu);
   if (pigpenTokens?.every(token=>token==='/' || pigpenLetters.has(token.replace(/[•.]$/u,'·')))) {
-    add(uiText('Шифр масонов · Pigpen'),pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7);
+    add(uiText('Шифр масонов · Pigpen'),pigpenTokens.map(token=>token==='/' ? ' ' : pigpenLetters.get(token.replace(/[•.]$/u,'·'))).join('').replace(/ +/g,' '),7,true);
   }
   function bytes(name, values) {
     const data = Uint8Array.from(values);
-    attempt(name + ' → UTF-8', () => new TextDecoder('utf-8',{fatal:true}).decode(data), 4);
+    attempt(name + ' → UTF-8', () => new TextDecoder('utf-8',{fatal:true}).decode(data), 4, true);
     if (values.some(value => value >= 128)) {
       add(name + ' → Windows-1251', new TextDecoder('windows-1251').decode(data), 2);
       if (values.length % 2 === 0) {
@@ -16353,7 +16366,7 @@ function decodeText(raw, key) {
     if (base91) attempt('Base91 → UTF-8',()=>new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(base91)),/[^a-z0-9]/i.test(compact) ? 4 : 0);
   }
   const dancing = dancingPattern.exec(input);
-  if (dancing?.[1]) add(uiText('Пляшущие человечки'),dancing[1].replace(/([A-Z])(?=[a-z])/g,'$1 ').toUpperCase(),9);
+  if (dancing?.[1]) add(uiText('Пляшущие человечки'),dancing[1].replace(/([A-Z])(?=[a-z])/g,'$1 ').toUpperCase(),9,true);
   const signals = input.replace(/^(?:семафор|semaphore|semafor)\s*:\s*/iu,'').split(/\s+/);
   if (signals.every(signal=>signal==='/' || semaphoreLetters.has([...signal].sort().join('')))) {
     add(uiText('Флажковый семафор'),signals.map(signal=>signal==='/' ? ' ' : semaphoreLetters.get([...signal].sort().join(''))).join(''),8);
@@ -16460,18 +16473,18 @@ function decodeText(raw, key) {
     bytes('Base58',[...Array(compact.match(/^1*/)[0].length).fill(0),...data]);
   }
   if (/%[a-f\d]{2}/i.test(input)) {
-    attempt(uiText('URL-кодирование'),() => decodeURIComponent(input),5);
-    attempt(uiText('URL-форма (+ как пробел)'),() => decodeURIComponent(input.replace(/\+/g,' ')),4);
+    attempt(uiText('URL-кодирование'),() => decodeURIComponent(input),5,true);
+    attempt(uiText('URL-форма (+ как пробел)'),() => decodeURIComponent(input.replace(/\+/g,' ')),4,true);
   }
   if (/&(?:#x?[\da-f]+|[a-z]+);/i.test(input)) {
     const field = document.createElement('textarea');
     field.innerHTML = input.replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    add(uiText('HTML-сущности'),field.value,5);
+    add(uiText('HTML-сущности'),field.value,5,true);
   }
-  if (/\\(?:u|x)|\bU\+/i.test(input)) attempt(uiText('Unicode-экранирование'),()=>input.replace(/\\u\{([\da-f]{1,6})\}|\\u([\da-f]{4})|\\x([\da-f]{2})|\bU\+([\da-f]{4,6})\b/gi,(_,a,b,c,d)=>String.fromCodePoint(parseInt(a||b||c||d,16))),5);
+  if (/\\(?:u|x)|\bU\+/i.test(input)) attempt(uiText('Unicode-экранирование'),()=>input.replace(/\\u\{([\da-f]{1,6})\}|\\u([\da-f]{4})|\\x([\da-f]{2})|\bU\+([\da-f]{4,6})\b/gi,(_,a,b,c,d)=>String.fromCodePoint(parseInt(a||b||c||d,16))),5,true);
   if (/^[.·•\-–—−_/\s]+$/.test(input)) {
-    add(uiText('Морзе · латиница'),morse(input,en,morseCodes),5);
-    add(uiText('Морзе · кириллица'),morse(input,ru32,morseRu),5);
+    add(uiText('Морзе · латиница'),morse(input,en,morseCodes),5,true);
+    add(uiText('Морзе · кириллица'),morse(input,ru32,morseRu),5,true);
   }
   if (/^[.·•/\s]+$/.test(input)) {
     const words = input.split('/').map(word=>word.trim().split(/\s+/));
@@ -16483,9 +16496,10 @@ function decodeText(raw, key) {
   if (/^[a-z\s/-]+$/i.test(input)) {
     const words = input.toLowerCase().split('/').map(word=>word.trim().split(/\s+/).map(token=>token.replace(/-/g,'')));
     if (words.every(word=>word.every(token=>natoAlphabet.has(token)))) {
-      add(uiText('Фонетический алфавит НАТО'),words.map(word=>word.map(token=>natoAlphabet.get(token)).join('')).join(' '),5);
+      add(uiText('Фонетический алфавит НАТО'),words.map(word=>word.map(token=>natoAlphabet.get(token)).join('')).join(' '),5,true);
     }
   }
+  if (layersOnly) return results.sort((a,b)=>b.rank-a.rank);
   if (/^[\x20-\x7e\t\r\n]+$/.test(input)) {
     add('ROT47',input.replace(/[!-~]/g,c=>String.fromCharCode(33+(c.charCodeAt(0)-33+47)%94)),1);
   }
@@ -16870,12 +16884,63 @@ $('dancing-back').onclick = ()=>{
   const value = currentDancing();
   if (value) setDancing(value.slice(0,-1));
 };
+const chainLimit = 4096;
+function decodingChains(raw, key, firstSteps) {
+  const visited = new Set([raw.trim()]);
+  const queue = [];
+  const chains = [];
+  function enqueue(step, previous) {
+    const value = step.value.trim();
+    if (!step.layer || value.includes('�') || value.length>chainLimit || visited.has(value)) return;
+    visited.add(value);
+    const path = [...previous,step];
+    if (path.length>=2) chains.push(path);
+    if (path.length<3 && value.length>=2 && queue.length<16) queue.push(path);
+  }
+  for (const step of firstSteps) enqueue(step,[]);
+  for (const path of queue) {
+    const intermediate = path.at(-1).value;
+    for (const next of decodeText(intermediate,key,true)) enqueue(next,path);
+  }
+  return chains.sort((a,b)=>b.length-a.length).slice(0,12);
+}
+function updateChains(raw, key, firstSteps) {
+  const enabled = $('chain-toggle').checked;
+  $('chain-panel').hidden = !enabled;
+  const cards = $('chain-results');
+  cards.replaceChildren();
+  if (!enabled) return;
+  const message = $('chain-status');
+  if (!raw.trim() || raw.trim().length>chainLimit) {
+    message.textContent = uiText(raw.trim() ? 'Для поиска цепочек выбери фрагмент до 4096 символов.' : 'Вставь подсказку или выбери пример цепочки.');
+    return;
+  }
+  const chains = decodingChains(raw,key,firstSteps);
+  message.textContent = chains.length ? uiText('Показано цепочек: ')+chains.length : uiText('Цепочек с распознаваемым следующим шагом не найдено.');
+  for (const path of chains) {
+    const card = document.createElement('article');
+    const steps = document.createElement('ol');
+    for (const {name,value} of path) {
+      const item = document.createElement('li');
+      const label = document.createElement('strong');
+      const output = document.createElement('pre');
+      label.textContent = name;
+      output.textContent = value;
+      item.append(label,output);
+      steps.append(item);
+    }
+    card.append(steps);
+    cards.append(card);
+  }
+}
 let timer;
 function update() {
   clearTimeout(timer);
   const raw = $('input').value;
   $('dancing-preview').textContent = currentDancing();
-  const result = decodeText(raw,$('key').value.trim());
+  const key = $('key').value.trim();
+  const result = decodeText(raw,key);
+  updateChains(raw,key,result);
   const merged = new Map();
   for (const item of result) {
     if (merged.has(item.value)) merged.get(item.value).push(item.name);
@@ -16944,6 +17009,7 @@ for (const button of document.querySelectorAll('[data-example]')) button.onclick
   $('key').value = button.dataset.key || '';
   nextInput(button.dataset.example);
 };
+$('chain-toggle').onchange = update;
 $('run').onclick = update;
 $('clear').onclick = () => { $('key').value = ''; nextInput(''); };
 for (const field of [$('input'),$('key')]) field.addEventListener('input',()=>{

@@ -7,6 +7,7 @@
 // Start the country lookup while the page and its bundled decoders are loading.
 const browserLanguage = (navigator.languages?.length ? navigator.languages : [navigator.language])
   .map(tag => tag?.toLowerCase().split('-')[0])
+  .map(code => code === 'kk' ? 'ru' : code)
   .find(code => ['uk','ru','en'].includes(code)) || 'en';
 
 async function lookupLanguage() {
@@ -19,7 +20,10 @@ async function lookupLanguage() {
     });
     if (response.ok) {
       const {country} = await response.json();
-      if (/^[A-Z]{2}$/.test(country)) return country === 'UA' ? 'uk' : country === 'RU' ? 'ru' : 'en';
+      if (/^[A-Z]{2}$/.test(country)) {
+        const countryLanguages = {UA: 'uk', RU: 'ru', KZ: 'ru'};
+        return countryLanguages[country] || 'en';
+      }
     }
   } catch {
     // Offline, unavailable or blocked country lookup.

@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; media-src blob:; worker-src blob:; connect-src https://api.country.is; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; media-src blob:; worker-src blob:; connect-src https://api.country.is https://cdn.jsdelivr.net; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>
 // Start the country lookup while the page and its bundled decoders are loading.
 const browserLanguage = (navigator.languages?.length ? navigator.languages : [navigator.language])
@@ -246,6 +246,33 @@ const pageLanguage = lookupLanguage();
     <button id="image-send" type="button" hidden>Проверить текст QR</button>
   </div>
   <p id="qr-status" class="sub" role="status"></p>
+  <details open>
+    <summary>Фото в текст (OCR)</summary>
+    <p class="sub">Неизвестные символы могут распознаваться неточно.</p>
+    <div class="row">
+      <label>Алфавит OCR <select id="ocr-langs">
+        <option value="eng+rus+ukr+ell">Latin / Кириллица / Ελληνικά</option>
+        <option value="eng">Latin</option>
+        <option value="rus+ukr">Кириллица</option>
+        <option value="eng+ell">Latin / Ελληνικά</option>
+        <option value="eng+heb+ara">Latin / עברית / العربية</option>
+        <option value="eng+jpn+chi_sim+kor">Latin / 日本語 / 中文 / 한국어</option>
+      </select></label>
+      <label>Режим OCR <select id="ocr-mode">
+        <option value="11">Разрозненные символы</option>
+        <option value="6">Блок текста</option>
+        <option value="13">Строка шифра</option>
+        <option value="10">Один символ</option>
+      </select></label>
+      <button type="button" id="ocr-run">Распознать текст</button>
+    </div>
+    <p id="ocr-status" class="sub" role="status"></p>
+    <textarea id="ocr-result" rows="5" spellcheck="false" aria-label="Распознанный текст" hidden></textarea>
+    <div class="row" id="ocr-actions" hidden>
+      <button type="button" id="ocr-copy">Копировать текст OCR</button>
+      <button type="button" id="ocr-send">Расшифровать текст OCR</button>
+    </div>
+  </details>
 </fieldset>
 </section>
 <section id="audio-panel" hidden class="box">
@@ -15624,6 +15651,27 @@ self.onmessage = async ({data:{id,file}}) => {
 <script>
 pageLanguage.then(function initializeDecoder(uiLanguage) {
 const messages = {
+  "Фото в текст (OCR)": ["Фото в текст (OCR)","Image to text (OCR)","Görselden metne (OCR)"],
+  "Неизвестные символы могут распознаваться неточно.": ["Невідомі символи можуть розпізнаватися неточно.","Unknown glyphs may be recognized incorrectly.","Bilinmeyen semboller yanlış tanınabilir."],
+  "Алфавит OCR": ["Алфавіт OCR","OCR alphabet","OCR alfabesi"],
+  "Режим OCR": ["Режим OCR","OCR mode","OCR modu"],
+  "Разрозненные символы": ["Розрізнені символи","Sparse symbols","Ayrı semboller"],
+  "Блок текста": ["Блок тексту","Text block","Metin bloğu"],
+  "Строка шифра": ["Рядок шифру","Cipher line","Şifre satırı"],
+  "Один символ": ["Один символ","Single glyph","Tek sembol"],
+  "Распознать текст": ["Розпізнати текст","Recognize text","Metni tanı"],
+  "Распознанный текст": ["Розпізнаний текст","Recognized text","Tanınan metin"],
+  "Копировать текст OCR": ["Копіювати текст OCR","Copy OCR text","OCR metnini kopyala"],
+  "Расшифровать текст OCR": ["Розшифрувати текст OCR","Decode OCR text","OCR metnini çöz"],
+  "Загрузка OCR…": ["Завантаження OCR…","Loading OCR…","OCR yükleniyor…"],
+  "Распознавание OCR: ": ["Розпізнавання OCR: ","OCR recognition: ","OCR tanıma: "],
+  "Уверенность OCR: ": ["Впевненість OCR: ","OCR confidence: ","OCR güveni: "],
+  "Текст не найден.": ["Текст не знайдено.","No text found.","Metin bulunamadı."],
+  "Ошибка OCR. Проверь интернет.": ["Помилка OCR. Перевір інтернет.","OCR failed. Check your connection.","OCR hatası. İnternet bağlantını kontrol et."],
+  "Возможный ID Google Drive": ["Можливий ID Google Drive","Possible Google Drive ID","Olası Google Drive kimliği"],
+  "Открыть файл Google Drive": ["Відкрити файл Google Drive","Open Google Drive file","Google Drive dosyasını aç"],
+  "Открыть папку Google Drive": ["Відкрити папку Google Drive","Open Google Drive folder","Google Drive klasörünü aç"],
+  "Формат совпадает; существование и доступ не проверены.": ["Формат збігається; існування й доступ не перевірено.","Format matches; existence and access unverified.","Biçim uyuyor; varlığı ve erişim doğrulanmadı."],
   "Автоматические цепочки": ["Автоматичні ланцюжки","Automatic decoding chains","Otomatik çözüm zincirleri"],
   "Цепочки расшифровки": ["Ланцюжки розшифровки","Decoding chains","Çözüm zincirleri"],
   "Пример цепочки": ["Приклад ланцюжка","Chain example","Zincir örneği"],
@@ -16964,6 +17012,32 @@ function update() {
     card.append(heading,body,link);
     cards.append(card);
   }
+  if (/^[A-Za-z0-9_-]{25,100}$/.test(videoId)) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = uiText('Возможный ID Google Drive');
+    const body = document.createElement('pre');
+    body.textContent = videoId;
+    const note = document.createElement('p');
+    note.className = 'sub';
+    note.textContent = uiText('Формат совпадает; существование и доступ не проверены.');
+    card.append(heading,body,note);
+    for (const [url,label] of [
+      ['https://drive.google.com/file/d/'+encodeURIComponent(videoId)+'/view','Открыть файл Google Drive'],
+      ['https://drive.google.com/drive/folders/'+encodeURIComponent(videoId),'Открыть папку Google Drive']
+    ]) {
+      const link = document.createElement('a');
+      link.className = 'result-link';
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = uiText(label);
+      const row = document.createElement('p');
+      row.append(link);
+      card.append(row);
+    }
+    cards.append(card);
+  }
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
@@ -17330,6 +17404,7 @@ function queueQrScan() {
   qrTimer = setTimeout(scanVisual,160);
 }
 function showVisual(drawable,originalWidth,originalHeight,time=null) {
+  resetOcrResult();
   const size = visualSize(originalWidth,originalHeight);
   const firstFrame = !visualSource;
   visualSource?.drawable.close?.();
@@ -17350,6 +17425,7 @@ function showVisual(drawable,originalWidth,originalHeight,time=null) {
   queueQrScan();
 }
 function closeVisualSource() {
+  resetOcrResult();
   stopVideoReverse(false);
   visualSource?.drawable.close?.();
   visualSource = visualLayout = null;
@@ -17643,6 +17719,73 @@ $('image-scan').onclick = async () => {
   scanVisual(true);
 };
 $('image-send').onclick = () => nextInput(qrText);
+let ocrLibraryPromise = null, ocrBusy = false, ocrVersion = 0;
+function loadOcrLibrary() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!ocrLibraryPromise) ocrLibraryPromise = new Promise((resolve,reject)=>{
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+    script.crossOrigin = 'anonymous';
+    script.onload = ()=>window.Tesseract ? resolve(window.Tesseract) : reject(Error('OCR unavailable'));
+    script.onerror = ()=>{script.remove();reject(Error('OCR download failed'));};
+    document.head.append(script);
+  }).catch(error=>{ocrLibraryPromise=null;throw error;});
+  return ocrLibraryPromise;
+}
+function resetOcrResult() {
+  ocrVersion++;
+  $('ocr-result').value = '';
+  $('ocr-result').hidden = $('ocr-actions').hidden = true;
+  $('ocr-status').textContent = '';
+}
+$('ocr-run').onclick = async ()=>{
+  if (!visualSource || ocrBusy) return;
+  ocrBusy = true;
+  const job = ++ocrVersion;
+  const status = $('ocr-status'), output = $('ocr-result'), button = $('ocr-run');
+  const langs = $('ocr-langs').value.split('+'), mode = $('ocr-mode').value;
+  button.disabled = true;
+  output.value = '';
+  output.hidden = $('ocr-actions').hidden = true;
+  status.textContent = uiText('Загрузка OCR…');
+  let worker;
+  try {
+    if (paintRequest) {cancelAnimationFrame(paintRequest);paintRequest=0;paintVisual();}
+    const snapshot = document.createElement('canvas');
+    const scale = Math.min(2,3200/Math.max(imageCanvas.width,imageCanvas.height),Math.sqrt(8000000/(imageCanvas.width*imageCanvas.height)));
+    snapshot.width = Math.max(1,Math.round(imageCanvas.width*scale));
+    snapshot.height = Math.max(1,Math.round(imageCanvas.height*scale));
+    const ctx = snapshot.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0,0,snapshot.width,snapshot.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(imageCanvas,0,0,snapshot.width,snapshot.height);
+    const T = await loadOcrLibrary();
+    if (job!==ocrVersion) return;
+    worker = await T.createWorker(langs,1,{
+      logger:m=>{if(job===ocrVersion && m.status==='recognizing text')status.textContent=uiText('Распознавание OCR: ')+Math.round(m.progress*100)+'%';}
+    },{load_system_dawg:'0',load_freq_dawg:'0',load_punc_dawg:'0',load_number_dawg:'0',load_unambig_dawg:'0',load_bigram_dawg:'0'});
+    if (job!==ocrVersion) return;
+    await worker.setParameters({tessedit_pageseg_mode:mode,preserve_interword_spaces:'1',user_defined_dpi:'300'});
+    const {data} = await worker.recognize(snapshot);
+    if (job!==ocrVersion) return;
+    output.value = data.text || '';
+    output.hidden = $('ocr-actions').hidden = !output.value.trim();
+    status.textContent = output.value.trim() ? uiText('Уверенность OCR: ')+Math.round(data.confidence)+'%' : uiText('Текст не найден.');
+  } catch(error) {
+    console.error('OCR:',error);
+    if (job===ocrVersion) status.textContent = uiText('Ошибка OCR. Проверь интернет.');
+  } finally {
+    try {if(worker)await worker.terminate();}catch{}
+    ocrBusy = false;
+    button.disabled = false;
+  }
+};
+$('ocr-send').onclick = ()=>nextInput($('ocr-result').value);
+$('ocr-copy').onclick = async ()=>{
+  const field = $('ocr-result');
+  try {await navigator.clipboard.writeText(field.value);} catch {field.focus();field.select();}
+};
 $('image-export').onclick = () => {
   if (!visualSource) return;
   if (paintRequest) paintVisual();

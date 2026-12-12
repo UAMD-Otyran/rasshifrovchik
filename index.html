@@ -15652,6 +15652,9 @@ self.onmessage = async ({data:{id,file}}) => {
 <script>
 pageLanguage.then(function initializeDecoder(uiLanguage) {
 const messages = {
+  "Возможный ID Imgur": ["Можливий ID Imgur","Possible Imgur ID","Olası Imgur kimliği"],
+  "Открыть альбом Imgur": ["Відкрити альбом Imgur","Open Imgur album","Imgur albümünü aç"],
+  "Открыть изображение Imgur": ["Відкрити зображення Imgur","Open Imgur image","Imgur görselini aç"],
   "Пауза видео": ["Пауза відео","Pause video","Videoyu duraklat"],
   "Продолжить видео": ["Продовжити відео","Resume video","Videoyu sürdür"],
   "Остановленный кадр": ["Зупинений кадр","Frozen frame","Dondurulmuş kare"],
@@ -17044,6 +17047,33 @@ function update() {
     }
     cards.append(card);
   }
+  const possibleImgur = /^(?:[A-Za-z0-9]{5}|[A-Za-z0-9]{7})$/.test(videoId);
+  if (possibleImgur) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = uiText('Возможный ID Imgur');
+    const body = document.createElement('pre');
+    body.textContent = videoId;
+    const note = document.createElement('p');
+    note.className = 'sub';
+    note.textContent = uiText('Формат совпадает; существование и доступ не проверены.');
+    card.append(heading,body,note);
+    for (const [url,label] of [
+      ['https://imgur.com/a/'+encodeURIComponent(videoId),'Открыть альбом Imgur'],
+      ['https://imgur.com/'+encodeURIComponent(videoId),'Открыть изображение Imgur']
+    ]) {
+      const link = document.createElement('a');
+      link.className = 'result-link';
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = uiText(label);
+      const row = document.createElement('p');
+      row.append(link);
+      card.append(row);
+    }
+    cards.append(card);
+  }
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
@@ -17080,7 +17110,7 @@ function update() {
     cards.append(card);
   }
   $('results').replaceChildren(cards);
-  const count = merged.size+Number(possibleVideo)+Number(possibleDrive);
+  const count = merged.size+Number(possibleVideo)+Number(possibleDrive)+Number(possibleImgur);
   $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?
     uiText('Вариантов: ')+count+uiText('. Сверь их с подсказками загадки.') : uiText('Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.');
 }

@@ -16895,7 +16895,7 @@ function decodingChains(raw, key, firstSteps) {
     visited.add(value);
     const path = [...previous,step];
     if (path.length>=2) chains.push(path);
-    if (path.length<3 && value.length>=2 && queue.length<16) queue.push(path);
+    if (path.length<4 && value.length>=2 && queue.length<16) queue.push(path);
   }
   for (const step of firstSteps) enqueue(step,[]);
   for (const path of queue) {

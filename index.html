@@ -335,10 +335,12 @@ const pageLanguage = lookupLanguage();
   <p class="sub">Нажми «Начать захват» и выбери вкладку, окно или экран.</p>
   <div class="row">
     <button type="button" id="capture-start" class="primary">Начать захват</button>
+    <button type="button" id="capture-pause" aria-pressed="false" disabled>Пауза видео</button>
     <button type="button" id="capture-stop" disabled>Остановить</button>
   </div>
   <p id="capture-status" role="status"></p>
   <video id="capture-player" class="capture-player" aria-label="Захваченное видео" playsinline muted hidden></video>
+  <canvas id="capture-frozen" class="capture-player" aria-label="Остановленный кадр" hidden></canvas>
   <div id="capture-controls" hidden>
     <div class="adjustments">
       <label>Яркость <output>100%</output><input id="capture-brightness" type="range" min="0" max="300" value="100"></label>
@@ -347,7 +349,6 @@ const pageLanguage = lookupLanguage();
     </div>
     <div class="row">
       <label class="inline-check"><input id="capture-invert" type="checkbox"> Инверсия</label>
-      <button type="button" id="capture-pause">Пауза</button>
       <button type="button" id="capture-frame">Открыть кадр в редакторе</button>
     </div>
   </div>
@@ -15651,6 +15652,10 @@ self.onmessage = async ({data:{id,file}}) => {
 <script>
 pageLanguage.then(function initializeDecoder(uiLanguage) {
 const messages = {
+  "Пауза видео": ["Пауза відео","Pause video","Videoyu duraklat"],
+  "Продолжить видео": ["Продовжити відео","Resume video","Videoyu sürdür"],
+  "Остановленный кадр": ["Зупинений кадр","Frozen frame","Dondurulmuş kare"],
+  "Видео на паузе. Захват и звук продолжаются.": ["Відео на паузі. Захоплення і звук тривають.","Video preview paused. Capture and audio continue.","Video önizlemesi duraklatıldı. Yakalama ve ses devam ediyor."],
   "Фото в текст (OCR)": ["Фото в текст (OCR)","Image to text (OCR)","Görselden metne (OCR)"],
   "Неизвестные символы могут распознаваться неточно.": ["Невідомі символи можуть розпізнаватися неточно.","Unknown glyphs may be recognized incorrectly.","Bilinmeyen semboller yanlış tanınabilir."],
   "Алфавит OCR": ["Алфавіт OCR","OCR alphabet","OCR alfabesi"],
@@ -19104,6 +19109,7 @@ function queueFileScan(file) {
 }
 let displaySession, capturedClip, fragmentJob;
 const captureVideo = $('capture-player');
+const captureFrozen = $('capture-frozen');
 const liveSpectrum = $('listen-spectrum');
 const liveSpectrumContext = liveSpectrum.getContext('2d');
 
@@ -19123,7 +19129,11 @@ function stopDisplayCapture(message=uiText('Захват остановлен.')
   captureVideo.pause();
   captureVideo.srcObject = null;
   captureVideo.hidden = true;
-  $('capture-pause').textContent = uiText('Пауза');
+  captureFrozen.hidden = true;
+  captureFrozen.width = captureFrozen.height = 1;
+  $('capture-pause').textContent = uiText('Пауза видео');
+  $('capture-pause').setAttribute('aria-pressed','false');
+  $('capture-pause').disabled = true;
   $('listen-level').value = 0;
   $('capture-start').disabled = false;
   $('capture-stop').disabled = $('capture-controls').hidden = true;
@@ -19139,7 +19149,7 @@ function captureFilter() {
 }
 for (const id of ['capture-brightness','capture-contrast','capture-saturation','capture-invert']) {
   $(id).oninput = () => {
-    captureVideo.style.filter = captureFilter();
+    captureVideo.style.filter = captureFrozen.style.filter = captureFilter();
     if ($(id).type==='range') $(id).parentElement.querySelector('output').value = $(id).value+'%';
   };
 }
@@ -19224,6 +19234,8 @@ async function startDisplayCapture() {
     await captureVideo.play();
     if (displaySession!==session) return;
     $('capture-controls').hidden = false;
+    $('capture-pause').disabled = false;
+    captureVideo.style.filter = captureFrozen.style.filter = captureFilter();
     status.textContent = uiText('Захват идёт.');
     const tracks = stream.getAudioTracks();
     session.hasAudio = tracks.length>0;
@@ -19243,22 +19255,36 @@ async function startDisplayCapture() {
 }
 $('capture-start').onclick = startDisplayCapture;
 $('capture-stop').onclick = () => stopDisplayCapture();
-$('capture-pause').onclick = async () => {
-  if (!displaySession || captureVideo.hidden) return;
-  if (captureVideo.paused) {
-    try { await captureVideo.play(); } catch { return; }
-  } else captureVideo.pause();
-  $('capture-pause').textContent = captureVideo.paused?uiText('Продолжить'):uiText('Пауза');
+$('capture-pause').onclick = () => {
+  if (!displaySession || !captureVideo.videoWidth || captureVideo.readyState<2) return;
+  const freeze = captureFrozen.hidden;
+  if (freeze) {
+    captureFrozen.width = captureVideo.videoWidth;
+    captureFrozen.height = captureVideo.videoHeight;
+    captureFrozen.getContext('2d').drawImage(captureVideo,0,0);
+    captureFrozen.style.filter = captureFilter();
+    captureFrozen.hidden = false;
+    captureVideo.hidden = true;
+  } else {
+    captureVideo.hidden = false;
+    captureFrozen.hidden = true;
+    captureFrozen.width = captureFrozen.height = 1;
+  }
+  $('capture-pause').setAttribute('aria-pressed',String(freeze));
+  $('capture-pause').textContent = uiText(freeze?'Продолжить видео':'Пауза видео');
+  $('capture-status').textContent = uiText(freeze?'Видео на паузе. Захват и звук продолжаются.':'Захват идёт.');
 };
+captureVideo.onclick = captureFrozen.onclick = () => $('capture-pause').click();
 $('capture-frame').onclick = () => {
   if (!captureVideo.videoWidth || captureVideo.readyState<2) return;
-  const {width,height} = visualSize(captureVideo.videoWidth,captureVideo.videoHeight);
+  const source = captureFrozen.hidden ? captureVideo : captureFrozen;
+  const {width,height} = visualSize(captureFrozen.hidden?captureVideo.videoWidth:captureFrozen.width,captureFrozen.hidden?captureVideo.videoHeight:captureFrozen.height);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   ctx.filter = captureFilter();
-  ctx.drawImage(captureVideo,0,0,width,height);
+  ctx.drawImage(source,0,0,width,height);
   canvas.toBlob(blob=>{
     if (blob) dispatchFile(new File([blob],'screen-frame.png',{type:'image/png'}),['image']);
   },'image/png');

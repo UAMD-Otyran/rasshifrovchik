@@ -17012,7 +17012,8 @@ function update() {
     card.append(heading,body,link);
     cards.append(card);
   }
-  if (/^[A-Za-z0-9_-]{25,100}$/.test(videoId)) {
+  const possibleDrive = /^[A-Za-z0-9_-]{25,100}$/.test(videoId);
+  if (possibleDrive) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
     heading.textContent = uiText('Возможный ID Google Drive');
@@ -17074,7 +17075,7 @@ function update() {
     cards.append(card);
   }
   $('results').replaceChildren(cards);
-  const count = merged.size+Number(possibleVideo);
+  const count = merged.size+Number(possibleVideo)+Number(possibleDrive);
   $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?
     uiText('Вариантов: ')+count+uiText('. Сверь их с подсказками загадки.') : uiText('Подходящих вариантов пока нет. Проверь разделители или попробуй указать ключ.');
 }

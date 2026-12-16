@@ -358,6 +358,7 @@ const pageLanguage = lookupLanguage();
     <button type="button" id="listen-fragment" disabled>Начать фрагмент</button>
     <button type="button" id="listen-analyze" disabled>Сразу в анализ Морзе</button>
     <button type="button" id="listen-download" disabled>Скачать запись</button>
+    <button type="button" id="listen-ogg" disabled>Скачать OGG</button>
   </div>
   <p id="listen-status" role="status"></p>
   <p id="listen-fragment-status" class="sub" role="status"></p>
@@ -15824,6 +15825,8 @@ const messages = {
   "Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до двух минут.": ["Увімкни передачу звуку. Якщо браузер підтримує вибране джерело, відразу почнеться запис тривалістю до двох хвилин.","Enable audio sharing. If your browser supports the selected source, recording will start immediately and run for up to two minutes.","Kaynağı seçerken sesi paylaşmayı etkinleştir. Tarayıcı destekliyorsa iki dakikaya kadar kayıt hemen başlar."],
   "Начать фрагмент": ["Почати фрагмент","Start clip","Klip kaydını başlat"],
   "Сразу в анализ Морзе": ["Одразу до аналізу Морзе","Analyse clip as Morse","Doğrudan Mors analizine gönder"],
+  "Скачать OGG": ["Завантажити OGG","Download OGG","OGG indir"],
+  "Не удалось создать OGG. Скачай исходную запись.": ["Не вдалося створити OGG. Завантаж оригінал запису.","Could not create OGG. Download the original recording.","OGG oluşturulamadı. Orijinal kaydı indir."],
   "Скачать запись": ["Завантажити запис","Download recording","Kaydı indir"],
   "Открой архив, чтобы посмотреть список файлов и выбрать нужный.": ["Відкрий архів, щоб переглянути список файлів і вибрати потрібний.","Open an archive to browse its files and choose one.","Dosyaları listelemek ve birini seçmek için arşivi aç."],
   "Выбери архив": ["Вибери архів","Choose archive","Arşiv seç"],
@@ -19146,7 +19149,7 @@ const liveSpectrumContext = liveSpectrum.getContext('2d');
 function syncFragmentControls() {
   const recording = fragmentJob?.recorder.state==='recording';
   $('listen-fragment').disabled = fragmentJob ? !recording : !displaySession?.hasAudio;
-  $('listen-analyze').disabled = $('listen-download').disabled = !recording && !capturedClip;
+  $('listen-ogg').disabled = $('listen-analyze').disabled = $('listen-download').disabled = !recording && !capturedClip;
 }
 function stopDisplayCapture(message=uiText('Захват остановлен.')) {
   const session = displaySession;
@@ -19327,7 +19330,83 @@ async function sendCapturedMorse(file) {
   $('audio-morse').closest('details').open = true;
   $('audio-morse').click();
 }
+// Audio-only MediaRecorder WebM. Copy Opus packets into checksummed Ogg pages.
+async function capturedOgg(file) {
+  if (file.type==='audio/ogg') return file;
+  if (file.type!=='audio/webm') throw Error('Unsupported recording');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const packets = [];
+  let head, trim = 0;
+  function scan(start,end,depth) {
+    if (depth>8) throw Error('Invalid WebM');
+    for (let pos=start;pos<end;) {
+      const id = webmSize(bytes,pos);
+      if (!id || id.width>4) throw Error('Invalid element');
+      let tag=0;
+      for (let i=0;i<id.width;i++) tag=tag*256+bytes[pos++];
+      const size=webmSize(bytes,pos);
+      if (!size) throw Error('Missing size');
+      pos+=size.width;
+      const stop=size.value===2**(7*size.width)-1 ? end : pos+size.value;
+      if (stop>end) throw Error('Incomplete element');
+      if ([0x18538067,0x1654ae6b,0xae,0x1f43b675,0xa0].includes(tag)) {
+        scan(pos,stop,depth+1);
+      } else if (tag===0x63a2 && asciiAt(bytes.subarray(pos,stop),'OpusHead')) {
+        head=bytes.subarray(pos,stop);
+      } else if (tag===0xa3 || tag===0xa1) {
+        const track=webmSize(bytes,pos);
+        const offset=pos+track.width+3;
+        if (offset>=stop || bytes[offset-1]&6) throw Error('Invalid or laced block');
+        packets.push(bytes.subarray(offset,stop));
+      } else if (tag===0x75a2 && bytes[pos]<128) {
+        let ns=0;
+        for(let i=pos;i<stop;i++) ns=ns*256+bytes[i];
+        trim=Math.round(ns*48000/1e9);
+      }
+      pos=stop;
+    }
+  }
+  scan(0,bytes.length,0);
+  if (!head || head.length<19 || !packets.length) throw Error('No Opus stream');
+  const pages=[], serial=crypto.getRandomValues(new Uint32Array(1))[0];
+  function page(packet,flags,samples) {
+    const count=Math.floor(packet.length/255)+1;
+    if (count>255) throw Error('Packet too large');
+    const data=new Uint8Array(27+count+packet.length);
+    const view=new DataView(data.buffer);
+    data.set([79,103,103,83,0,flags]);
+    view.setUint32(6,samples,true);
+    view.setUint32(14,serial,true);
+    view.setUint32(18,pages.length,true);
+    data[26]=count;
+    data.fill(255,27,26+count);
+    data[26+count]=packet.length%255;
+    data.set(packet,27+count);
+    let crc=0;
+    for(const byte of data) {
+      crc^=byte<<24;
+      for(let i=0;i<8;i++) crc=(crc<<1)^((crc>>>31)*0x04c11db7);
+    }
+    view.setUint32(22,crc,true);
+    pages.push(data);
+  }
+  page(head,2,0);
+  page(new TextEncoder().encode('OpusTags\x03\0\0\0ARG\0\0\0\0'),0,0);
+  let samples=0;
+  for(const [index,packet] of packets.entries()) {
+    const config=packet[0]>>3;
+    const frame=config>=16 ? 120<<(config&3) : config>=12 ? 480<<(config&1) : [480,960,1920,2880][config&3];
+    const frames=[1,2,2,packet[1]&63][packet[0]&3];
+    samples+=frame*frames;
+    const last=index===packets.length-1;
+    page(packet,last?4:0,last?samples-trim:samples);
+  }
+  return new Blob(pages,{type:'audio/ogg;codecs=opus'});
+}
 function useCapturedClip(action,file) {
+  if (action==='ogg') capturedOgg(file).then(blob=>downloadBlob(blob,'captured-audio.ogg')).catch(()=>{
+    $('listen-fragment-status').textContent=uiText('Не удалось создать OGG. Скачай исходную запись.');
+  });
   if (action==='download') downloadBlob(file,file.name);
   if (action==='analyze') sendCapturedMorse(file);
 }
@@ -19401,6 +19480,7 @@ $('listen-fragment').onclick = () => {
   else startListenFragment();
 };
 $('listen-analyze').onclick = () => finishActiveFragment('analyze');
+$('listen-ogg').onclick = () => finishActiveFragment('ogg');
 $('listen-download').onclick = () => finishActiveFragment('download');
 window.addEventListener('pagehide',()=>stopDisplayCapture());
 

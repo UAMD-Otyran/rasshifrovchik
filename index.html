@@ -19347,7 +19347,13 @@ async function capturedOgg(file) {
       const size=webmSize(bytes,pos);
       if (!size) throw Error('Missing size');
       pos+=size.width;
-      const stop=size.value===2**(7*size.width)-1 ? end : pos+size.value;
+      // Live WebM clusters are siblings even when their sizes are unknown.
+      // Read their children inline so long recordings do not exhaust recursion.
+      if (size.value===2**(7*size.width)-1) {
+        if (tag===0x18538067 || tag===0x1f43b675) continue;
+        throw Error('Invalid streaming element');
+      }
+      const stop=pos+size.value;
       if (stop>end) throw Error('Incomplete element');
       if ([0x18538067,0x1654ae6b,0xae,0x1f43b675,0xa0].includes(tag)) {
         scan(pos,stop,depth+1);
@@ -19403,12 +19409,14 @@ async function capturedOgg(file) {
   }
   return new Blob(pages,{type:'audio/ogg;codecs=opus'});
 }
-function useCapturedClip(action,file) {
-  if (action==='ogg') capturedOgg(file).then(blob=>downloadBlob(blob,'captured-audio.ogg')).catch(()=>{
+function useCapturedClip(action,clip) {
+  if (action==='analyze') return sendCapturedMorse(clip.download);
+  const file=clip[action];
+  if (!file) {
     $('listen-fragment-status').textContent=uiText('Не удалось создать OGG. Скачай исходную запись.');
-  });
-  if (action==='download') downloadBlob(file,file.name);
-  if (action==='analyze') sendCapturedMorse(file);
+    return;
+  }
+  downloadBlob(file,file.name);
 }
 async function finishListenFragment(fragment) {
   clearTimeout(fragment.timer);
@@ -19420,16 +19428,25 @@ async function finishListenFragment(fragment) {
     const type = (fragment.parts[0]?.type || fragment.recorder.mimeType || '').split(';')[0];
     const extension = {'audio/webm':'webm','audio/ogg':'ogg','audio/mp4':'m4a'}[type];
     if (fragment.error || !extension || !fragment.bytes) throw Error();
-    let blob = new Blob(fragment.parts,{type});
+    const original = new Blob(fragment.parts,{type});
+    let blob = original;
     if (extension==='webm') {
       const fixed = await ysFixWebmDuration(blob,Math.max(1,(fragment.stopped||performance.now())-fragment.started),{logger:false});
       blob = await keepWebmSegmentStreaming(fixed);
     }
     const file = new File([blob],'captured-audio.'+extension,{type});
     await inspectFile(file,['audio']);
-    capturedClip = file;
+    // Prepare both downloads once from the same take, before enabling the buttons.
+    let ogg = null;
+    try {
+      const data = await capturedOgg(original);
+      ogg = new File([data],'captured-audio.ogg',{type:'audio/ogg'});
+    } catch (error) {
+      console.warn('OGG export unavailable',error);
+    }
+    capturedClip = {download:file,ogg};
     $('listen-fragment-status').textContent = uiText('Фрагмент готов.');
-    for (const action of fragment.actions) useCapturedClip(action,file);
+    for (const action of fragment.actions) useCapturedClip(action,capturedClip);
   } catch {
     capturedClip = null;
     $('listen-fragment-status').textContent = uiText('Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.');

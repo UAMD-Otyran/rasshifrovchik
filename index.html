@@ -85,6 +85,19 @@ const pageLanguage = lookupLanguage();
 <p class="sub">Не знаешь шифр? Вставь подсказку или выбери пример ниже.</p>
 <textarea id="input" maxlength="24000" spellcheck="false" placeholder="Например, 01001000 01001001"></textarea>
 <div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label class="inline-check"><input type="checkbox" id="chain-toggle" aria-controls="chain-panel"> <span>Автоматические цепочки</span></label><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
+<div class="row media-controls">
+<label for="layout-direction">Раскладка</label>
+<select id="layout-direction">
+<option value="en-ru">EN → RU</option><option value="ru-en">RU → EN</option>
+<option value="en-uk">EN → UA</option><option value="uk-en">UA → EN</option>
+</select>
+<button type="button" id="layout-convert" aria-controls="layout-result">Сменить раскладку</button>
+</div>
+<div id="layout-result" hidden>
+<label for="layout-output">Текст в другой раскладке</label>
+<textarea id="layout-output" rows="2" readonly spellcheck="false" style="min-height:4.5rem"></textarea>
+<button type="button" id="layout-copy">Копировать</button>
+</div>
 <div class="row media-controls"><span class="sub">Примеры</span><button data-example="01001000 01001001">Двоичный</button><button data-example="... --- ...">Морзе</button><button data-example="0J/RgNC40LLQtdGC">Base64</button><button data-example="LXFOPVEFRNHR" data-key="LEMON">Виженер</button>
 <button type="button" data-example="1 2&#10;3 4">Матрицы</button>
 <button type="button" data-example="3‡0† 2?3">Золотой жук</button>
@@ -15922,6 +15935,8 @@ const messages = {
   "по строкам": ["за рядками","row order","satır sırasıyla"],
   "Двоичный Брайль · ": ["Двійковий Брайль · ","Binary Braille · ","İkili Braille · "],
   "Раскладка": ["Розкладка","Keyboard layout","Klavye düzeni"],
+  "Сменить раскладку": ["Перемкнути розкладку","Switch layout","Klavyeyi değiştir"],
+  "Текст в другой раскладке": ["Текст в іншій розкладці","Text in the other layout","Diğer klavye düzenindeki metin"],
   "Атбаш · ": ["Атбаш · ","Atbash · ","Atbaş · "],
   "Цезарь · все сдвиги · ": ["Цезар · усі зсуви · ","Caesar · all shifts · ","Sezar · tüm kaydırmalar · "],
   "Виженер · расшифровка": ["Віженер · розшифрування","Vigenère · decrypt","Vigenère · şifre çözme"],
@@ -16144,6 +16159,20 @@ function downloadBlob(blob,filename) {
   link.click();
   link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+// Same key positions in QWERTY, ЙЦУКЕН, and the Ukrainian layout.
+const keyboardRows = {
+  en: ["\x60qwertyuiop[]asdfghjkl;'zxcvbnm,./", "~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?"],
+  ru: ["ёйцукенгшщзхъфывапролджэячсмитьбю.", "ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,"],
+  uk: ["'йцукенгшщзхїфівапролджєячсмитьбю.", "₴ЙЦУКЕНГШЩЗХЇФІВАПРОЛДЖЄЯЧСМИТЬБЮ,"]
+};
+function convertKeyboardLayout(value, from, to) {
+  const source = keyboardRows[from].join('');
+  const target = keyboardRows[to].join('');
+  return [...value].map(char => {
+    const index = source.indexOf(char);
+    return index < 0 ? char : target[index];
+  }).join('');
 }
 const en = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const ru = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
@@ -16581,15 +16610,11 @@ function decodeText(raw, key, layersOnly = false) {
       interpretBraille(uiText('Двоичный Брайль · ')+label,symbols);
     }
   }
-  const layoutEn = "`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
-  const layoutRu = 'ёйцукенгшщзхъфывапролджэячсмитьбю';
-  for (const [label,from,to] of [[' EN → RU',layoutEn,layoutRu],[' RU → EN',layoutRu,layoutEn]]) {
-    if ([...input].some(c => from.includes(c.toLowerCase()) && /[a-zа-яё]/i.test(c))) {
-      add(uiText('Раскладка')+label,[...input].map(c => {
-        const i = from.indexOf(c.toLowerCase());
-        return i < 0 ? c : c === c.toLowerCase() ? to[i] : to[i].toUpperCase();
-      }).join(''),3);
-    }
+  for (const [from,to,label,letters,score] of [
+    ['en','ru','EN → RU',/[a-z]/i,3], ['ru','en','RU → EN',/[а-яё]/i,3],
+    ['en','uk','EN → UA',/[a-z]/i,2], ['uk','en','UA → EN',/[а-яіїє]/i,2]
+  ]) {
+    if (letters.test(input)) add(uiText('Раскладка')+' '+label,convertKeyboardLayout(input,from,to),score);
   }
   for (const alphabet of [en,ru,ru32]) {
     if (![...input.toUpperCase()].some(c => alphabet.includes(c))) continue;
@@ -16992,10 +17017,33 @@ function updateChains(raw, key, firstSteps) {
     cards.append(card);
   }
 }
+let layoutSource = '';
+const resetLayoutResult = () => {
+  $('layout-result').hidden = true;
+  $('layout-output').value = '';
+  $('layout-copy').textContent = uiText('Копировать');
+};
+$('layout-convert').onclick = () => {
+  const [from,to] = $('layout-direction').value.split('-');
+  layoutSource = $('input').value;
+  $('layout-output').value = convertKeyboardLayout(layoutSource,from,to);
+  $('layout-result').hidden = !$('input').value;
+  $('layout-copy').textContent = uiText('Копировать');
+};
+$('layout-copy').onclick = async () => {
+  const field = $('layout-output');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('layout-copy').textContent = uiText('Скопировано');
+  } catch { field.focus(); field.select(); }
+};
+$('input').addEventListener('input',resetLayoutResult);
+$('layout-direction').addEventListener('change',resetLayoutResult);
 let timer;
 function update() {
   clearTimeout(timer);
   const raw = $('input').value;
+  if (!$('layout-result').hidden && raw !== layoutSource) resetLayoutResult();
   $('dancing-preview').textContent = currentDancing();
   const key = $('key').value.trim();
   const result = decodeText(raw,key);

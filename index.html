@@ -15719,6 +15719,11 @@ const messages = {
   "Примеры": ["Приклади","Examples","Örnekler"],
   "Двоичный": ["Двійковий","Binary","İkili"],
   "Морзе": ["Морзе","Morse","Mors"],
+  "Фрагмент · порядок строк изменён по пунктуации": ["Фрагмент · рядок із кінцевим знаком перенесено в кінець","Excerpt · line with final punctuation moved to the end","Parça · noktalama işaretiyle biten satır sona taşındı"],
+  "Виженер · ошибка автоподбора": ["Віженер · помилка автопідбору","Vigenère · automatic search failed","Vigenère · otomatik arama başarısız"],
+  "Фрагмент текста": ["Фрагмент тексту","Text excerpt","Metin parçası"],
+  "Открыть фрагмент с ключом": ["Відкрити фрагмент із ключем","Open excerpt with key","Parçayı anahtarla aç"],
+  "Вернуть исходный текст": ["Повернути початковий текст","Restore original text","Özgün metni geri yükle"],
   "Виженер · подбираю ключ…": ["Віженер · підбираю ключ…","Vigenère · searching for a key…","Vigenère · anahtar aranıyor…"],
   "Виженер · возможные ключи": ["Віженер · можливі ключі","Vigenère · possible keys","Vigenère · olası anahtarlar"],
   "Применить ключ": ["Застосувати ключ","Apply key","Anahtarı uygula"],
@@ -17119,6 +17124,63 @@ function findVigenere({raw,alphabet,model}) {
   }
   return [...best.values()].sort((a,b)=>b.gain-a.gain).slice(0,4);
 }
+function scanVigenere({raw,alphabet,model}) {
+  const n=alphabet.length, b=n+1;
+  const weights=Uint8Array.from(atob(model),c=>c.charCodeAt(0));
+  function measure(text) {
+    let x=n,y=n,count=0,total=0,windows=0;
+    for(const char of text+' ') {
+      let z=alphabet.indexOf(char.toUpperCase());
+      if(z<0) {
+        if(y===n) continue;
+        z=n;
+      } else count++;
+      if(y!==n || x!==n) {
+        total+=weights[(x*b+y)*b+z];
+        windows++;
+      }
+      x=y; y=z;
+    }
+    return {text,count,score:total/Math.max(1,windows)};
+  }
+  // Split OCR lines before searching. Keep the original order as a candidate.
+  const groups=[];
+  let group=[];
+  function flush() {
+    if(group.length) groups.push(group);
+    group=[];
+  }
+  for(const line of raw.split(/[\r\n]+/)) {
+    if(!line.trim()) continue;
+    const part=measure(line.trim());
+    if(part.count && part.score<65) group.push(part);
+    else flush();
+  }
+  flush();
+  const sources=new Map();
+  const compact=raw.trim().replace(/\s+/g,' ');
+  sources.set(compact,{source:raw});
+  const candidates=groups.map(parts=>({parts,size:parts.reduce((s,p)=>s+p.count,0)}))
+    .filter(g=>g.size>=12).sort((a,b)=>b.size-a.size).slice(0,3);
+  for(const {parts} of candidates) {
+    const source=parts.map(p=>p.text).join(' ');
+    if(source!==compact) sources.set(source,{source});
+    const end=parts.filter(p=>/[.!?…]["»”)]?$/.test(p.text));
+    if(end.length===1 && end[0]!==parts.at(-1)) {
+      const reordered=parts.filter(p=>p!==end[0]).concat(end).map(p=>p.text).join(' ');
+      if(!sources.has(reordered)) sources.set(reordered,{source:reordered,reordered:true});
+    }
+  }
+  const results=[];
+  for(const {source,reordered} of sources.values()) {
+    if(n===32 && /[ёЁ]/.test(source)) continue;
+    if(measure(source).count<12) continue;
+    for(const hit of findVigenere({raw:source,alphabet,model})) {
+      results.push({...hit,source,reordered});
+    }
+  }
+  return results;
+}
 let activeSearch;
 function stopVigenere() {
   activeSearch?.terminate();
@@ -17132,19 +17194,22 @@ function autoVigenere(raw,key) {
   const russian=(raw.match(/[а-яё]/gi)||[]).length;
   const english=(raw.match(/[a-z]/gi)||[]).length;
   if(Math.max(russian,english)<12) return;
-  const alphabets=russian>=english ? (/[ёЁ]/.test(raw)?[ru]:[ru,ru32]) : [en];
+  const alphabets=russian>=english ? [ru,ru32] : [en];
   const panel=$('vig-auto');
   panel.hidden=false;
   const note=document.createElement('p');
   note.className='sub';
   note.textContent=uiText('Виженер · подбираю ключ…');
   panel.append(note);
-  const code=findVigenere.toString()+'\nonmessage=({data})=>postMessage(data.flatMap(findVigenere));';
+  const code=findVigenere.toString()+'\n'+scanVigenere.toString()+'\nonmessage=({data})=>postMessage(data.flatMap(scanVigenere));';
   const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
   try {
     const worker=activeSearch=new Worker(url);
     worker.onerror=()=>{
-      if(activeSearch===worker) stopVigenere();
+      if(activeSearch!==worker) return;
+      worker.terminate();
+      activeSearch=null;
+      note.textContent=uiText('Виженер · ошибка автоподбора');
     };
     worker.onmessage=({data})=>{
       if(activeSearch!==worker) return;
@@ -17153,9 +17218,9 @@ function autoVigenere(raw,key) {
       if(!data.length) {panel.hidden=true;return;}
       note.textContent=uiText('Виженер · возможные ключи');
       const seen=new Set();
-      for(const {key:guess,alphabet} of data.sort((a,b)=>b.gain-a.gain)) {
+      for(const {key:guess,alphabet,source,reordered} of data.sort((a,b)=>b.gain-a.gain)) {
         let pos=0;
-        const value=changeAlphabet(raw,alphabet,i=>(i+alphabet.length-alphabet.indexOf(guess[pos++%guess.length]))%alphabet.length);
+        const value=changeAlphabet(source,alphabet,i=>(i+alphabet.length-alphabet.indexOf(guess[pos++%guess.length]))%alphabet.length);
         if(seen.has(value)) continue;
         seen.add(value);
         const card=document.createElement('article');
@@ -17165,7 +17230,27 @@ function autoVigenere(raw,key) {
         body.textContent=value;
         const apply=document.createElement('button');
         apply.textContent=uiText('Применить ключ');
-        apply.onclick=()=>{ $('key').value=guess; update(); };
+        if(source!==raw) {
+          const info=document.createElement('p');
+          info.className='sub';
+          info.textContent=uiText(reordered?'Фрагмент · порядок строк изменён по пунктуации':'Фрагмент текста');
+          const excerpt=document.createElement('pre');
+          excerpt.textContent=source;
+          card.append(info,excerpt);
+          apply.textContent=uiText('Открыть фрагмент с ключом');
+        }
+        apply.onclick=()=>{
+          $('key').value=guess;
+          if(source!==raw) {
+            $('input').value=source;
+            update();
+            const back=document.createElement('button');
+            back.textContent=uiText('Вернуть исходный текст');
+            back.onclick=()=>{ $('key').value=''; nextInput(raw); };
+            panel.replaceChildren(back);
+            panel.hidden=false;
+          } else update();
+        };
         const next=document.createElement('button');
         next.textContent=uiText('Проверить дальше');
         next.onclick=()=>nextInput(value);
@@ -17185,7 +17270,7 @@ function autoVigenere(raw,key) {
       }
     };
     worker.postMessage(alphabets.map(alphabet=>({raw,alphabet,model:vigenereModels[alphabet.length]})));
-  } catch { stopVigenere(); }
+  } catch { stopVigenere(); panel.replaceChildren(note); panel.hidden=false; note.textContent=uiText('Виженер · ошибка автоподбора'); }
   finally { URL.revokeObjectURL(url); }
 }
 let timer;

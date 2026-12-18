@@ -178,7 +178,7 @@ const pageLanguage = lookupLanguage();
 <section id="image-panel" hidden class="box">
 <h2>Картинка и видео</h2>
 <p class="sub">Выбери кадр, чтобы осветлить его, отразить или проверить QR.</p>
-<label>Загрузи изображение или видео <input id="image-file" type="file" accept="image/*,video/*,.mkv,.avi,.mov"></label>
+<label>Загрузи изображение или видео <input id="image-file" type="file"></label>
 <div id="video-tools" hidden>
   <video id="video-player" class="video-player" controls playsinline preload="auto" aria-label="Видео"></video>
   <form id="video-seek" class="row">
@@ -289,7 +289,7 @@ const pageLanguage = lookupLanguage();
 </fieldset>
 </section>
 <section id="audio-panel" hidden class="box">
-<h2>Звук и спектрограмма</h2><label>Загрузи аудио <input id="audio-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a"></label>
+<h2>Звук и спектрограмма</h2><label>Загрузи аудио <input id="audio-file" type="file"></label>
 <audio id="player" controls hidden></audio>
 <div class="row media-controls">
 <label>Канал <select id="audio-channel"><option value="mix">Смешанный</option><option value="left">Левый</option><option value="right">Правый</option><option value="difference">Разность (L − R)</option></select></label>
@@ -402,6 +402,7 @@ const pageLanguage = lookupLanguage();
   <div class="row" id="file-preview-controls" hidden>
     <label>Вид <select id="file-preview-mode"><option value="text">Текст</option><option value="hex">HEX</option><option value="strings">Читаемые строки</option></select></label>
     <label>Смещение, байт <input id="file-preview-offset" type="number" min="0" value="0" step="1"></label>
+    <button type="button" id="file-preview-image" hidden>Открыть изображение</button>
     <button type="button" id="file-preview-next">Следующий блок</button>
     <button type="button" id="file-preview-send">Проверить в тексте</button>
   </div>
@@ -15852,6 +15853,7 @@ const messages = {
   "Сохранить ZIP": ["Зберегти ZIP","Save ZIP","ZIP dosyasını kaydet"],
   "Просмотр файла": ["Перегляд файлу","File viewer","Dosya önizleme"],
   "Открой отдельный файл, чтобы посмотреть его содержимое или байты.": ["Відкрий окремий файл, щоб переглянути його вміст або байти.","Open a file to inspect its contents or raw bytes.","İçeriğini veya baytlarını görmek için bir dosya aç."],
+  "Открыть изображение": ["Відкрити зображення","Open image","Görseli aç"],
   "Выбери файл": ["Вибери файл","Choose file","Dosya seç"],
   "Вид": ["Вигляд","View","Görünüm"],
   "Читаемые строки": ["Читабельні рядки","Readable strings","Okunabilir dizeler"],
@@ -17547,12 +17549,34 @@ async function loadVisual(file,kind) {
   }
   $('image-status').textContent = uiText('Читаю изображение…');
   try {
-    const bitmap = await createImageBitmap(file);
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        await new Promise((resolve,reject)=>{
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = url;
+        });
+        bitmap = document.createElement('canvas');
+        const size = visualSize(img.naturalWidth,img.naturalHeight);
+        bitmap.width = size.width;
+        bitmap.height = size.height;
+        bitmap.getContext('2d').drawImage(img,0,0,size.width,size.height);
+        bitmap.originalWidth = img.naturalWidth;
+        bitmap.originalHeight = img.naturalHeight;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
     if (job!==visualGeneration) {
-      bitmap.close();
+      bitmap.close?.();
       return;
     }
-    showVisual(bitmap,bitmap.width,bitmap.height);
+    showVisual(bitmap,bitmap.originalWidth || bitmap.width,bitmap.originalHeight || bitmap.height);
   } catch {
     if (job===visualGeneration) $('image-status').textContent = uiText('Браузер не смог прочитать изображение.');
   }
@@ -18884,7 +18908,7 @@ const MAX_FILE_BYTES = 200_000_000;
 const TEXT_PREVIEW_BYTES = 96_000;
 const extensionOf = name => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || '';
 const fileKinds = {
-  image: ['png','jpg','jpeg','gif','webp','bmp','avif'],
+  image: ['png','apng','jpg','jpeg','jpe','jfif','pjpeg','pjp','gif','webp','bmp','dib','avif','ico','cur','heic','heif','jxl'],
   video: ['mp4','m4v','mov','webm','mkv','avi','ogv','mpg','mpeg'],
   audio: ['wav','mp3','ogg','opus','flac','m4a','aac','aiff','aif','mka'],
   text: ['txt','csv','log','json','md'],
@@ -18908,10 +18932,15 @@ function matchesFileSignature(ext,bytes) {
   const ogg = () => asciiAt(bytes,'OggS');
   const ebml = () => hasBytes(bytes,[0x1a,0x45,0xdf,0xa3]);
   switch (ext) {
-    case 'png': return hasBytes(bytes,[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
-    case 'jpg': case 'jpeg': return hasBytes(bytes,[0xff,0xd8,0xff]);
+    case 'apng': case 'png': return hasBytes(bytes,[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
+    case 'jpe': case 'pjpeg': case 'pjp': case 'jfif': case 'jpg': case 'jpeg': return hasBytes(bytes,[0xff,0xd8,0xff]);
     case 'gif': return asciiAt(bytes,'GIF87a') || asciiAt(bytes,'GIF89a');
-    case 'bmp': return asciiAt(bytes,'BM') && bytes.length>=26;
+    case 'ico': case 'cur':
+      return bytes.length>=22 && hasBytes(bytes,[0,0,ext==='ico'?1:2,0]) && !!(bytes[4] || bytes[5]);
+    case 'jxl': return hasBytes(bytes,[255,10]) || hasBytes(bytes,[0,0,0,12,74,88,76,32,13,10,135,10]);
+    case 'heic': case 'heif':
+      return isIsoMedia(bytes) && ['heic','heix','hevc','hevx','mif1','msf1'].some(brand=>asciiAt(bytes,brand,8));
+    case 'dib': case 'bmp': return asciiAt(bytes,'BM') && bytes.length>=26;
     case 'webp': return asciiAt(bytes,'RIFF') && asciiAt(bytes,'WEBP',8);
     case 'avif': {
       if (!isIsoMedia(bytes)) return false;
@@ -18964,15 +18993,33 @@ function typedText(bytes,truncated) {
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) throw Error(uiText('Файл содержит двоичные данные. Открытие остановлено.'));
   return value;
 }
+const imageTypes = {
+  webp:'image/webp', png:'image/png', jpg:'image/jpeg', gif:'image/gif',
+  bmp:'image/bmp', avif:'image/avif', ico:'image/x-icon', cur:'image/x-icon',
+  heic:'image/heic', jxl:'image/jxl'
+};
+function detectedImage(bytes) {
+  return Object.keys(imageTypes).find(ext=>matchesFileSignature(ext,bytes));
+}
 async function inspectFile(file,allowedKinds) {
   if (file.size>MAX_FILE_BYTES) throw Error(uiText('Файл больше 200 МБ.'));
   if (!file.size) throw Error(uiText('Файл пуст.'));
-  const ext = extensionOf(file.name);
+  let ext = extensionOf(file.name);
+  const bytes = new Uint8Array(await file.slice(0,4096).arrayBuffer());
+  // Mobile pickers and clipboard images can lose their original filename or MIME.
+  const image = detectedImage(bytes);
+  if (image) {
+    if (allowedKinds && !allowedKinds.includes('image')) throw Error(uiText('Этот файл подходит для другой вкладки.'));
+    return {kind:'image',mime:imageTypes[image]};
+  }
+  if (!kindByExtension.has(ext) && file.type!=='text/plain' && !hasBytes(bytes,[255,254])) {
+    ext = ['webm','ogg','wav','flac','aiff','avi','mp4','aac','mp3'].find(type=>
+      matchesFileSignature(type,bytes) && !(type==='aac' && asciiAt(bytes,'ID3'))) || ext;
+  }
   let kind = kindByExtension.get(ext);
   if (!kind && !ext && file.type==='text/plain') kind = 'text';
   if (!kind) {
     if (allowedKinds) throw Error(uiText('Формат файла запрещён или не поддерживается.'));
-    const bytes = new Uint8Array(await file.slice(0,512).arrayBuffer());
     const format = ['rar','zip','gzip'].find(type=>matchesArchiveSignature(type,bytes)) || (asciiAt(bytes,'ustar',257)?'tar':null);
     return format ? {kind:'archive',format} : {kind:'preview'};
   }
@@ -18983,9 +19030,10 @@ async function inspectFile(file,allowedKinds) {
   }
   if (allowedKinds && !allowedKinds.includes(kind)) throw Error(uiText('Этот файл подходит для другой вкладки.'));
 
-  const readSize = kind==='text' ? TEXT_PREVIEW_BYTES : 4096;
-  const bytes = new Uint8Array(await file.slice(0,readSize).arrayBuffer());
-  if (kind==='text') return {kind,value:typedText(bytes,file.size>bytes.length),truncated:file.size>bytes.length};
+  if (kind==='text') {
+    const sample = file.size<=bytes.length ? bytes : new Uint8Array(await file.slice(0,TEXT_PREVIEW_BYTES).arrayBuffer());
+    return {kind,value:typedText(sample,file.size>sample.length),truncated:file.size>sample.length};
+  }
   if (kind==='archive' && matchesArchiveSignature(archiveFormat(ext),bytes)) return {kind,format:archiveFormat(ext)};
   if (!matchesFileSignature(ext,bytes)) throw Error(uiText('Содержимое файла не совпадает с его форматом.'));
   return {kind};
@@ -19001,7 +19049,7 @@ async function dispatchFile(file,allowedKinds,nested=false) {
       case 'image':
       case 'video':
         tab('image');
-        await loadVisual(file,result.kind);
+        await loadVisual(result.mime && file.type!==result.mime ? file.slice(0,file.size,result.mime) : file,result.kind);
         break;
       case 'audio':
         tab('audio');
@@ -19098,6 +19146,7 @@ async function renderFilePreview() {
 async function openFilePreview(file) {
   queueFileScan(file);
   previewFile = file;
+  $('file-preview-image').hidden = true;
   const job = ++previewJob;
   tab('file');
   $('file-preview-controls').hidden = false;
@@ -19107,6 +19156,8 @@ async function openFilePreview(file) {
   $('file-preview-info').textContent = file.name;
   const sample = new Uint8Array(await file.slice(0,512).arrayBuffer());
   if (job!==previewJob) return;
+  $('file-preview-image').hidden = !detectedImage(sample);
+  $('file-preview-image').onclick = () => dispatchFile(file,['image']);
   try {
     typedText(sample,file.size>sample.length);
     $('file-preview-mode').value = 'text';

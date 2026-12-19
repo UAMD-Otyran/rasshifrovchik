@@ -69,7 +69,7 @@ details>button,details>.row>button,details>div>button{max-width:100%;overflow-wr
 details>input[type=file],details>label>input[type=file]{max-width:100%}
 #raf-qr-list:empty, #raf-qr-list+pre:empty,pre:empty:not([id]){display:none}
 #raf-encoding{max-width:100%}
-#raf-best article{border-color:var(--accent);margin:12px 0;min-width:0}#raf-best .row:first-child{justify-content:space-between;margin:0 0 10px}#raf-best pre{max-height:16rem;overflow:auto}#raf-best strong{font-size:.95rem}
+#raf-best{margin:14px 0}#raf-best>.sub{margin:3px 0}#raf-best article{border-color:var(--accent);margin:0;min-width:0}#raf-best .grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}#raf-best .row:first-child{justify-content:space-between;margin:0 0 10px}#raf-best pre{max-height:16rem;overflow:auto}#raf-best strong{font-size:.95rem}
 #auto-clues{margin:12px 0;border-color:var(--accent)}#auto-clues strong{display:block;margin:10px 0 4px}#auto-clues pre{max-height:10em;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}#auto-clues p{margin:4px 0;color:var(--muted)}</style>
 <main id="drop" hidden>
 <header>
@@ -17344,20 +17344,58 @@ function rafOrder(items){
   const scores=new Map(items.map(x=>[x,rafDisplayScore(x)]));
   return [...items].sort((a,b)=>scores.get(b)-scores.get(a));
 }
-function rafBest(cards,raw){
+function rafBest(cards,raw,ordered){
   const area=$('raf-best');
   area.replaceChildren();area.hidden=true;
   if(!cards.firstElementChild||!raw.trim())return;
-  const first=cards.firstElementChild;
-  const isId=first.querySelector('a');
-  const label=document.createElement('strong');
-  label.textContent=rt('Найімовірніший варіант','Наиболее вероятный вариант','Most likely match','En olası sonuç');
-  const reason=document.createElement('span');
+  const first=cards.firstElementChild, isId=!!first.querySelector('a');
+  const chosen=[first], entries=new Map();
+  for(const item of ordered)if(!entries.has(item.value))entries.set(item.value,item);
+  const values=[...entries.values()];
+  const top=values[0],score=top?rafDisplayScore(top):0;
+  const family=uiText('Атбаш · ');
+  const pair=top&&[family+'32',family+'33'].includes(top.name);
+  const candidates=[...cards.children].filter(el=>!el.querySelector('a'));
+  let close=0;
+  if(!isId){
+    for(let i=1;i<values.length;i++){
+      const item=values[i];
+      const otherAlphabet=pair&&[family+'32',family+'33'].includes(item.name);
+      if(!otherAlphabet&&score-rafDisplayScore(item)>1.5)continue;
+      close++;
+      if(otherAlphabet)chosen.splice(1,0,candidates[i]);
+      else if(chosen.length<3)chosen.push(candidates[i]);
+    }
+    chosen.length=Math.min(pair?2:3,chosen.length);
+  }
+  rn('strong',isId?rt('Можливе посилання','Возможная ссылка','Possible link','Olası bağlantı'):
+    close?rt('Є кілька варіантів','Есть несколько вариантов','Multiple possible results','Birden fazla olasılık'):
+    rt('Можливий результат','Возможный результат','Possible result','Olası sonuç'),area);
+  const reason=rn('p',isId?rt('Збігається формат ID.','Совпадает формат ID.','The ID format matches.','Kimlik biçimi eşleşiyor.'):
+    pair?rt('Результат залежить від абетки. Порівняй обидва варіанти.','Результат зависит от алфавита. Сравни оба варианта.','Compare the two alphabets.','İki alfabeyi karşılaştır.'):
+    close?rt('Оцінки близькі. Звір відповіді з підказкою.','Оценки близки. Сверь ответы с подсказкой.','Similar scores. Check the clue.','Puanlar yakın. İpucunu kontrol et.'):
+    rt('За форматом і читабельністю.','По формату и читаемости.','Based on format and readability.','Biçim ve okunabilirliğe göre.'),area);
   reason.className='sub';
-  reason.textContent=first.dataset.chain?rt("Ланцюжок","Цепочка","Chain","Zincir"):isId?rt('За форматом ID','По формату ID','ID format','Kimlik biçimi'):
-    rt('За форматом і читабельністю','По формату и читаемости','Format and readability','Biçim ve okunabilirlik');
-  const header=document.createElement('div');header.className='row';header.append(label,reason);
-  first.prepend(header);area.append(first);area.hidden=false;
+  const grid=rn('div','',area);grid.className='grid';
+  for(const card of chosen)grid.append(card);
+  area.hidden=false;
+}
+const rafSteps=[];
+const stepBack=rb(null,rt('← Повернути попередній текст','← Вернуть предыдущий текст','← Previous input','← Önceki metin'),()=>{
+  const previous=rafSteps.pop();if(!previous)return;
+  $('key').value=previous.key;
+  $('chain-toggle').checked=previous.chain;
+  nextInput(previous.text);
+  stepBack.hidden=!rafSteps.length;
+});
+stepBack.hidden=true;$('clear').after(stepBack);
+function forgetSteps(){rafSteps.length=0;stepBack.hidden=true}
+$('clear').addEventListener('click',forgetSteps);
+$('input').addEventListener('input',forgetSteps);
+function rafFollow(value){
+  rafSteps.push({text:$('input').value,key:$('key').value,chain:$('chain-toggle').checked});
+  if(rafSteps.length>20)rafSteps.shift();
+  stepBack.hidden=false;nextInput(value);
 }
 
 function update() {
@@ -17460,6 +17498,8 @@ function update() {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
     heading.textContent = names[0];
+    if(names[0]===uiText('Атбаш · ')+'32')heading.textContent+=rt(' (без Ё)',' (без Ё)',' (without Ё)',' (Ё hariç)');
+    if(names[0]===uiText('Атбаш · ')+'33')heading.textContent+=rt(' (з Ё)',' (с Ё)',' (with Ё)',' (Ё dahil)');
     if(ordered[0]?.rafChain&&ordered[0].value===value)card.dataset.chain="1";
     card.append(heading);
     if (names.length > 1) {
@@ -17487,13 +17527,13 @@ function update() {
     };
     const again = document.createElement('button');
     again.textContent = uiText('Проверить дальше');
-    again.onclick = () => nextInput(value);
+    again.onclick = () => rafFollow(value);
     controls.append(copy,again);
     card.append(body,controls);
     cards.append(card);
   }
   cards.append(lowPriority);
-  rafBest(cards,raw);
+  rafBest(cards,raw,ordered);
   $('results').replaceChildren(cards);
   const count = merged.size+Number(possibleVideo)+Number(possibleDrive)+Number(possibleImgur);
   $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?

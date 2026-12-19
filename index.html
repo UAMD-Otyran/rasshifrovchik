@@ -69,6 +69,7 @@ details>button,details>.row>button,details>div>button{max-width:100%;overflow-wr
 details>input[type=file],details>label>input[type=file]{max-width:100%}
 #raf-qr-list:empty, #raf-qr-list+pre:empty,pre:empty:not([id]){display:none}
 #raf-encoding{max-width:100%}
+#raf-best article{border-color:var(--accent);margin:12px 0;min-width:0}#raf-best .row:first-child{justify-content:space-between;margin:0 0 10px}#raf-best pre{max-height:16rem;overflow:auto}#raf-best strong{font-size:.95rem}
 </style>
 <main id="drop" hidden>
 <header>
@@ -171,6 +172,7 @@ details>input[type=file],details>label>input[type=file]{max-width:100%}
 </details>
 <details><summary>Что пробует дешифратор</summary><p>Двоичный, ASCII, HEX, восьмеричный, Base64, Base32, Base58, ASCII85, Base91, UUencode, URL, HTML, Unicode, Морзе, код стука, фонетический алфавит НАТО, Бэкон, Брайль, Полибий, шифр масонов, «Золотого жука», пляшущих человечков, семафор, ноты, цветовые полосы резисторов, ADFGX, ADFGVX, шифр нигилистов, номера букв, телефонную клавиатуру, раскладку, Цезаря, ROT47, Атбаш, перестановки, числовые матрицы, акростих, Виженера, Бофора и XOR. Формат исходника влияет на набор вариантов.</p></details>
 </div>
+<section id="raf-best" hidden></section>
 <section id="chain-panel" hidden aria-labelledby="chain-heading">
 <div class="row"><h2 id="chain-heading">Цепочки расшифровки</h2><button type="button" data-example="Li4uIC0tLSAuLi4=">Пример цепочки</button></div>
 <p class="sub" id="chain-status" role="status"></p>
@@ -17018,7 +17020,7 @@ function updateChains(raw, key, firstSteps) {
     message.textContent = uiText(raw.trim() ? 'Для поиска цепочек выбери фрагмент до 4096 символов.' : 'Вставь подсказку или выбери пример цепочки.');
     return;
   }
-  const chains = decodingChains(raw,key,firstSteps);
+  const chains = decodingChains(raw,key,firstSteps).sort((a,b)=>rafDisplayScore(b.at(-1))-rafDisplayScore(a.at(-1)));
   message.textContent = chains.length ? uiText('Показано цепочек: ')+chains.length : uiText('Цепочек с распознаваемым следующим шагом не найдено.');
   for (const path of chains) {
     const card = document.createElement('article');
@@ -17035,6 +17037,7 @@ function updateChains(raw, key, firstSteps) {
     card.append(steps);
     cards.append(card);
   }
+  return chains;
 }
 let layoutSource = '';
 const resetLayoutResult = () => {
@@ -17282,6 +17285,56 @@ function autoVigenere(raw,key) {
   finally { URL.revokeObjectURL(url); }
 }
 let timer;
+// Rank existing display cards only. Preserve generation order on ties.
+function rafDisplayScore(item) {
+  const t=item.value.trim().slice(0,600), letters=t.match(/\p{L}/gu)||[];
+  let score=item.rank*1.5;
+  if (/[\uFFFD\uE000-\uF8FF\u{F0000}-\u{10FFFF}]/u.test(t)) score-=15;
+  if (/^(?:https?:\/\/|www\.)[^\s]+\.[^\s]+$/i.test(t)) score+=13;
+  if (/^(?:[01]{8}\s+){1,}[01]{8}$/.test(t)||/^[.-]{1,5}(?:[ /]+[.-]{1,5})+$/.test(t))score+=4;
+  if (!letters.length) return score;
+  const words=t.toLowerCase().match(/[a-zа-яёіїєґçğıöşü]+/gu)||[];
+  const coverage=letters.length/t.length;
+  if (coverage>.65) score+=2;
+  if (coverage<.45 && item.rank<6) score-=4;
+  if (/[A-Za-z][а-яёіїєґ]|[а-яёіїєґ][A-Za-z]/iu.test(t))score-=3;
+  if (letters.length>=4&&/[a-zа-яёіїєґ][A-ZА-ЯЁІЇЄҐ][a-zа-яёіїєґ]/u.test(t))score-=2;
+  const vowels=letters.filter(c=>/[aeiouyаеиіоуюяєїыэёöüı]/iu.test(c)).length;
+  if (words.length && letters.length>=3) {
+    if (vowels/letters.length>=.18 && vowels/letters.length<=.72)score+=2;
+    else if (!vowels && letters.length>=4)score-=3;
+    if(words.length>1&&coverage>.6)score+=1;
+    if (/[bcdfghjklmnpqrstvwxzбвгґджзклмнпрстфхцчшщ]{5}/iu.test(t))score-=3;
+  }
+  if (words.some(w=>rafCommon.has(w)) && !/[a-zA-Z]\d|\d[a-zA-Z]/.test(t))score+=6;
+  if(item.layer && /^Base(?:32|64).*UTF-8/.test(item.name))score+=4;
+  if(item.rafChain)score+=1;
+  if (item.layer && /UTF-8/.test(item.name) && coverage>=.65)score+=1;
+  return score;
+}
+const rafCommon=new Set(('hi hello world sos help test answer key clue code secret door enter open find look read next here there where is you are the this that and for from with to it not in of at sky night hidden message '+
+  'привіт вітаю світ підказка відповідь знайди шукай прочитай двері відкрий ключ код секрет таємниця повідомлення далі тут там це де що як на під над для ти не так або тест '+
+  'привет мир подсказка ответ найди ищи прочитай дверь открой ключ код тайна сообщение дальше здесь там это где что как под для ты нет или тест merhaba dünya').split(' '));
+function rafOrder(items){
+  const scores=new Map(items.map(x=>[x,rafDisplayScore(x)]));
+  return [...items].sort((a,b)=>scores.get(b)-scores.get(a));
+}
+function rafBest(cards,raw){
+  const area=$('raf-best');
+  area.replaceChildren();area.hidden=true;
+  if(!cards.firstElementChild||!raw.trim())return;
+  const first=cards.firstElementChild;
+  const isId=first.querySelector('a');
+  const label=document.createElement('strong');
+  label.textContent=rt('Найімовірніший варіант','Наиболее вероятный вариант','Most likely match','En olası sonuç');
+  const reason=document.createElement('span');
+  reason.className='sub';
+  reason.textContent=first.dataset.chain?rt("Ланцюжок","Цепочка","Chain","Zincir"):isId?rt('За форматом ID','По формату ID','ID format','Kimlik biçimi'):
+    rt('За форматом і читабельністю','По формату и читаемости','Format and readability','Biçim ve okunabilirlik');
+  const header=document.createElement('div');header.className='row';header.append(label,reason);
+  first.prepend(header);area.append(first);area.hidden=false;
+}
+
 function update() {
   clearTimeout(timer);
   const raw = $('input').value;
@@ -17289,11 +17342,17 @@ function update() {
   $('dancing-preview').textContent = currentDancing();
   const key = $('key').value.trim();
   const result = decodeText(raw,key);
-  updateChains(raw,key,result);
+  const paths = updateChains(raw,key,result) || [];
   if (result.some(x=>x.layer && /Base(32|64).*UTF-8/.test(x.name) && /\p{L}/u.test(x.value))) stopVigenere();
   else autoVigenere(raw,key);
   const merged = new Map();
-  for (const item of result) {
+  const displayItems=result.slice();
+  for(const path of paths){
+    const end=path.at(-1);
+    if(end?.value && path.length>1)displayItems.push({...end,rafChain:true,name:path.map(x=>x.name).join(' → ')});
+  }
+  const ordered=rafOrder(displayItems);
+  for (const item of ordered) {
     if (merged.has(item.value)) merged.get(item.value).push(item.name);
     else merged.set(item.value,[item.name]);
   }
@@ -17371,10 +17430,12 @@ function update() {
   }
   const lowPriority = document.createDocumentFragment();
   if (/^[A-Za-z]+$/.test(videoId) || /^(.)\1+$/.test(videoId)) lowPriority.append(cards);
+  else if(ordered.length && rafDisplayScore(ordered[0])>=12) lowPriority.append(cards);
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
     heading.textContent = names[0];
+    if(ordered[0]?.rafChain&&ordered[0].value===value)card.dataset.chain="1";
     card.append(heading);
     if (names.length > 1) {
       const aliases = document.createElement('p');
@@ -17407,6 +17468,7 @@ function update() {
     cards.append(card);
   }
   cards.append(lowPriority);
+  rafBest(cards,raw);
   $('results').replaceChildren(cards);
   const count = merged.size+Number(possibleVideo)+Number(possibleDrive)+Number(possibleImgur);
   $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?

@@ -20206,9 +20206,17 @@ function findPlanes(){
   }finally{URL.revokeObjectURL(url)}
  });
 }
+let clueEdit=0;
+function syncClueButtons(){
+ for(const b of autoQr.querySelectorAll('[data-plane]')){
+  const active=$('channel').value===b.dataset.plane;
+  b.textContent=active?rt('Показати оригінал','Показать оригинал','Show original','Orijinali göster'):rt('Показати на зображенні','Показать на изображении','Reveal in image','Görselde göster');
+ }
+}
+for(const event of ['input','click','change'])$('visual-editor').addEventListener(event,()=>{clueEdit++;syncClueButtons()});
 async function autoClues(file){
  clearClues();
- const job=clueGeneration;
+ const job=clueGeneration,edit=clueEdit,source=visualSource;
  autoBox.hidden=false;
  autoTitle.textContent=rt('Пошук підказок','Поиск подсказок','Clue scan','İpucu taraması');
  autoInfo.textContent=rt('Перевіряю приховані QR-коди й метадані…','Проверяю скрытые QR-коды и метаданные…','Checking hidden QR codes and metadata…','Gizli QR kodları ve üst veriler taranıyor…');
@@ -20216,7 +20224,7 @@ async function autoClues(file){
  const more=group(null,rt('Інші поля','Другие поля','More fields','Diğer alanlar'));
  let original=[];
  const qr=findPlanes().then(({list,contrast})=>{
-  if(job!==clueGeneration)return;
+  if(job!==clueGeneration||visualSource!==source)return;
   for(const [value,channel] of list){
    if(contrast>24&&original.includes(value))continue;
    const id='lsb-'+channel;
@@ -20224,9 +20232,14 @@ async function autoClues(file){
    rn('strong',rt('Прихований QR','Скрытый QR','Hidden QR','Gizli QR')+' · '+uiText('Младший бит '+channel.toUpperCase()),autoQr);
    rn('pre',value,autoQr);
    const actions=row(autoQr);
-   rb(actions,rt('Показати на зображенні','Показать на изображении','Reveal in image','Görselde göster'),()=>{
-    resetVisualControls();$('channel').value=id;syncVisualControls();paintVisual();layoutVisualZoom();clearQr();scanVisual(true);
+   const toggle=rb(actions,'',()=>{
+    if(job!==clueGeneration||visualSource!==source)return;
+    const next=$('channel').value===id?'original':id;
+    resetVisualControls();$('channel').value=next;syncVisualControls();paintVisual();layoutVisualZoom();clearQr();scanVisual(true);syncClueButtons();
    });
+   toggle.dataset.plane=id;
+   syncClueButtons();
+   if(autoQr.querySelector('[data-plane]')===toggle && edit===clueEdit && visualSource===source && $('channel').value==='original')toggle.click();
    rb(actions,uiText('Проверить дальше'),()=>nextInput(value));
   }
  }).catch(()=>failed.push('QR'));

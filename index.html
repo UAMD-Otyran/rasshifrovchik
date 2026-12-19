@@ -89,7 +89,7 @@ details>input[type=file],details>label>input[type=file]{max-width:100%}
 <label for="input">Текст подсказки</label>
 <p class="sub">Не знаешь шифр? Вставь подсказку или выбери пример ниже.</p>
 <textarea id="input" maxlength="24000" spellcheck="false" placeholder="Например, 01001000 01001001"></textarea>
-<div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label class="inline-check"><input type="checkbox" id="chain-toggle" aria-controls="chain-panel"> <span>Автоматические цепочки</span></label><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
+<div class="row"><button class="primary" id="run">Расшифровать</button><button id="clear">Очистить</button><label class="inline-check"><input type="checkbox" id="chain-toggle" checked aria-controls="chain-panel"> <span>Автоматические цепочки</span> · ≤ 5</label><label>Ключ <input id="key" maxlength="128" placeholder="Для Виженера, XOR…"></label></div>
 <div class="row media-controls">
 <label for="layout-direction">Раскладка</label>
 <select id="layout-direction">
@@ -174,7 +174,7 @@ details>input[type=file],details>label>input[type=file]{max-width:100%}
 </div>
 <section id="raf-best" hidden></section>
 <section id="chain-panel" hidden aria-labelledby="chain-heading">
-<div class="row"><h2 id="chain-heading">Цепочки расшифровки</h2><button type="button" data-example="Li4uIC0tLSAuLi4=">Пример цепочки</button></div>
+<div class="row"><h2 id="chain-heading">Цепочки расшифровки</h2><button type="button" data-example="Li4uIC0tLSAuLi4=">Пример цепочки</button><button type="button" data-example="R1JSVE1PSlRHUTNUS05CWkdRWlRHTUJYR1EyR0dOSlRHUVlUT05KVU1NM0RTTVpVR05TQT09PT0=">Base64 → Base32 → HEX → Base64 → Morse</button></div>
 <p class="sub" id="chain-status" role="status"></p>
 <div class="grid" id="chain-results"></div>
 </section>
@@ -17015,17 +17015,42 @@ $('dancing-back').onclick = ()=>{
   if (value) setDancing(value.slice(0,-1));
 };
 const chainLimit = 4096;
+// Extra depth is for standard transport encodings only.
+const transportNames = new Set([
+  'HEX','Base64 / Base64URL','Base32','Base58','Base45','Base91','ASCII85','UUencode',
+  uiText('Десятичный ASCII'),uiText('Восьмеричный')
+].map(name=>name+' → UTF-8').concat([
+  uiText('URL-кодирование'),uiText('URL-форма (+ как пробел)'),uiText('HTML-сущности'),
+  uiText('Unicode-экранирование'),uiText('Морзе · латиница'),uiText('Морзе · кириллица'),
+  uiText('Фонетический алфавит НАТО')
+]));
+function isTransport(step){
+  return transportNames.has(step.name)||step.name.startsWith(uiText('Двоичный · '))&&step.name.endsWith(' → UTF-8');
+}
+function transportPath(path){return path.every(isTransport)}
 function decodingChains(raw, key, firstSteps) {
   const visited = new Set([raw.trim()]);
   const queue = [];
   const chains = [];
   function enqueue(step, previous) {
     const value = step.value.trim();
-    if (!step.layer || value.includes('�') || value.length>chainLimit || visited.has(value)) return;
+    const base91=step.name==='Base91 → UTF-8';
+    if ((!step.layer&&!base91)||!value||value.includes('�')||value.length>chainLimit||visited.has(value))return;
+    if((previous.length>=4||base91||previous.some(x=>x.name==='Base91 → UTF-8'))&&
+       (!isTransport(step)||!transportPath(previous)))return;
+    const source=(previous.at(-1)?.value??raw).replace(/\s/g,'');
+    if(previous.length&&base91&&source.length<5)return;
+    if(previous.length&&step.name==='Base64 / Base64URL → UTF-8'){
+      const normalized=source.replace(/-/g,'+').replace(/_/g,'/');
+      try{
+        if(btoa(atob(normalized)).replace(/=+$/,'')!==normalized.replace(/=+$/,''))return;
+      }catch{return}
+    }
     visited.add(value);
     const path = [...previous,step];
     if (path.length>=2) chains.push(path);
-    if (path.length<4 && value.length>=2 && queue.length<16) queue.push(path);
+    const depth=transportPath(path)?5:4;
+    if(path.length<depth&&value.length>=2&&queue.length<16)queue.push(path);
   }
   for (const step of firstSteps) enqueue(step,[]);
   for (const path of queue) {
@@ -17045,10 +17070,20 @@ function updateChains(raw, key, firstSteps) {
     message.textContent = uiText(raw.trim() ? 'Для поиска цепочек выбери фрагмент до 4096 символов.' : 'Вставь подсказку или выбери пример цепочки.');
     return;
   }
-  const chains = decodingChains(raw,key,firstSteps).sort((a,b)=>rafDisplayScore(b.at(-1))-rafDisplayScore(a.at(-1)));
+  const chains=decodingChains(raw,key,firstSteps);
+  const completed=chains.filter(p=>transportPath(p)&&!(/^[^\p{L}\d]*[\p{L}\d][^\p{L}\d]*$/u.test(p.at(-1).value)&&p.at(-1).value.length>1));
+  const maxDepth=completed.reduce((n,p)=>Math.max(n,p.length),0);
+  for(const path of completed){
+    if(path.length===maxDepth&&maxDepth>=3)path.complete=true;
+  }
+  chains.sort((a,b)=>Number(!!b.complete)-Number(!!a.complete)||rafDisplayScore(b.at(-1))-rafDisplayScore(a.at(-1)));
   message.textContent = chains.length ? uiText('Показано цепочек: ')+chains.length : uiText('Цепочек с распознаваемым следующим шагом не найдено.');
   for (const path of chains) {
     const card = document.createElement('article');
+    if(path.complete){
+      rn('strong',rt('Кроків','Шагов','Steps','Adım')+' · '+path.length,card);
+      rn('pre',path.at(-1).value,card);
+    }
     const steps = document.createElement('ol');
     for (const {name,value} of path) {
       const item = document.createElement('li');
@@ -17360,6 +17395,7 @@ function rafBest(cards,raw,ordered){
   if(!isId){
     for(let i=1;i<values.length;i++){
       const item=values[i];
+      if(top.transportComplete&&!item.transportComplete)continue;
       const otherAlphabet=pair&&[family+'32',family+'33'].includes(item.name);
       if(!otherAlphabet&&score-rafDisplayScore(item)>1.5)continue;
       close++;
@@ -17412,9 +17448,10 @@ function update() {
   const displayItems=result.slice();
   for(const path of paths){
     const end=path.at(-1);
-    if(end?.value && path.length>1)displayItems.push({...end,rafChain:true,name:path.map(x=>x.name).join(' → ')});
+    if(end?.value && path.length>1)displayItems.push({...end,rafChain:true,transportComplete:!!path.complete,name:path.map(x=>x.name).join(' → ')});
   }
   const ordered=rafOrder(displayItems);
+  if(paths.some(p=>p.complete))ordered.sort((a,b)=>Number(!!b.transportComplete)-Number(!!a.transportComplete));
   for (const item of ordered) {
     if (merged.has(item.value)) merged.get(item.value).push(item.name);
     else merged.set(item.value,[item.name]);
@@ -17493,7 +17530,7 @@ function update() {
   }
   const lowPriority = document.createDocumentFragment();
   if (/^[A-Za-z]+$/.test(videoId) || /^(.)\1+$/.test(videoId)) lowPriority.append(cards);
-  else if(ordered.length && rafDisplayScore(ordered[0])>=12) lowPriority.append(cards);
+  else if(ordered.length && (ordered[0].transportComplete||rafDisplayScore(ordered[0])>=12)) lowPriority.append(cards);
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');

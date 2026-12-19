@@ -17626,6 +17626,7 @@ function paintVisual() {
   imageContext.rotate(turn*Math.PI/2);
   const matrix = imageContext.getTransform();
   visualLayout = {matrix,w,h};
+  drawRegions();
   imageContext.drawImage(drawable,-w/2,-h/2,w,h);
   imageContext.resetTransform();
 
@@ -17827,7 +17828,19 @@ function scanVisual(fullSize=false) {
 function queueQrScan() {
   if (!visualSource) return;
   clearTimeout(qrTimer);
-  qrTimer = setTimeout(scanVisual,160);
+  qrTimer = setTimeout(()=>{if(!showRegionResults())scanVisual()},160);
+}
+function showRegionResults(){
+ if(!qrOwner||qrOwner!==visualSource||!qrRegions.length)return false;
+ const channel=$('channel').value;
+ const visible=qrRegions.filter(t=>channel.startsWith('lsb-')?t.channels.includes(channel.slice(-1)):t.channels.includes(''));
+ qrList.replaceChildren();
+ const values=[...new Set(visible.map(t=>t.value))];
+ qrText=values.join('\n');
+ $('qr-status').textContent=qrText?'QR: '+qrText:rt('Переглянь приховані канали','Проверь скрытые каналы','Check hidden channels','Gizli kanalları kontrol et');
+ $('image-send').hidden=!qrText;
+ if(values.length>1)values.forEach((v,i)=>rb(qrList,'QR '+(i+1),()=>nextInput(v)));
+ return true;
 }
 function showVisual(drawable,originalWidth,originalHeight,time=null) {
   resetOcrResult();
@@ -20163,44 +20176,203 @@ function localMetadata(file){
 }
 function clearClues(){
  ++clueGeneration;
+ qrRegions=[];qrOwner=null;qrBorder.replaceChildren();
  clueWorker?.terminate();clueWorker=null;
  autoBox.hidden=true;autoPlain.replaceChildren();autoQr.replaceChildren();autoMeta.replaceChildren();autoInfo.textContent='';
 }
+const qrBorder=document.createElementNS('http://www.w3.org/2000/svg','svg');
+qrBorder.setAttribute('aria-hidden','true');
+qrBorder.setAttribute('preserveAspectRatio','none');
+qrBorder.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden';
+imageCanvas.after(qrBorder);
+let qrRegions=[],qrOwner=null;
+function drawRegions(){
+ qrBorder.replaceChildren();
+ if(!visualLayout||qrOwner!==visualSource)return;
+ const {matrix,w,h}=visualLayout;
+ qrBorder.setAttribute('viewBox','0 0 '+imageCanvas.width+' '+imageCanvas.height);
+ const channel=$('channel').value;
+ for(const hit of qrRegions){
+  if(channel.startsWith('lsb-')&&!hit.channels.includes(channel.slice(-1)))continue;
+  const shape=document.createElementNS(qrBorder.namespaceURI,'polygon');
+  const points=hit.points.map(([x,y])=>matrix.transformPoint({x:x-w/2,y:y-h/2}));
+  shape.setAttribute('points',points.map(p=>p.x+','+p.y).join(' '));
+  shape.setAttribute('fill','none');shape.setAttribute('stroke','#1bea78');
+  if(!channel.startsWith('lsb-')&&!hit.channels.includes(''))shape.setAttribute('stroke-dasharray','5 3');
+  shape.setAttribute('stroke-width','3');shape.setAttribute('vector-effect','non-scaling-stroke');
+  qrBorder.append(shape);
+ }
+}
 function planeReader(){
  self.onmessage=({data:{pixels,w,h}})=>{
-  const step=Math.max(1,Math.ceil(Math.max(w,h)/1500)),width=Math.ceil(w/step),height=Math.ceil(h/step);
-  const data=new Uint8ClampedArray(width*height*4);data.fill(255);
-  const found=new Map();
-  let lo=255,hi=0;
-  for(let i=0;i<pixels.length;i+=4){lo=Math.min(lo,pixels[i+1]);hi=Math.max(hi,pixels[i+1])}
-  for(let c=0;c<3;c++){
-   let same=false;
-   for(let prev=0;prev<c;prev++){
-    let equal=true;
-    for(let i=0;i<pixels.length;i+=4)if((pixels[i+c]^pixels[i+prev])&1){equal=false;break}
-    if(equal){same=true;break}
-   }
-   if(same)continue;
-   let count=0;
-   for(let y=0,i=0;y<h;y+=step)for(let x=0;x<w;x+=step,i+=4){
-    const bit=pixels[(y*w+x)*4+c]&1;count+=bit;
-    data[i]=data[i+1]=data[i+2]=bit*255;
-   }
-   if(!count||count===width*height)continue;
-   const result=jsQR(data,width,height,{inversionAttempts:'attemptBoth'});
-   if(result?.data&&!found.has(result.data))found.set(result.data,'rgb'[c]);
+  const found=[],planes=[],size=w*h,lum=new Uint8Array(size);
+  const rgb=[0,1,2].map(()=>new Uint8Array(size));
+  for(let i=0,j=0;i<size;i++,j+=4){
+   lum[i]=(pixels[j]+2*pixels[j+1]+pixels[j+2])>>2;
+   for(let c=0;c<3;c++)rgb[c][i]=(pixels[j+c]&1)*255;
   }
-  postMessage({list:[...found],contrast:hi-lo});
+  planes.push([lum,'']);
+  for(let c=0;c<3;c++){
+   const a=rgb[c];
+   if(!a.some(x=>x!==a[0]))continue;
+   if(rgb.slice(0,c).some(b=>a.every((x,i)=>x===b[i])))continue;
+   planes.push([a,'rgb'[c]]);
+  }
+  function save(code,channel,left,top,sx,sy,pad){
+   const points=['topLeftCorner','topRightCorner','bottomRightCorner','bottomLeftCorner'].map(k=>{
+    const p=code.location[k];return [left+(p.x-pad)*sx,top+(p.y-pad)*sy];
+   });
+   const x=(points[0][0]+points[2][0])/2,y=(points[0][1]+points[2][1])/2;
+   const span=Math.hypot(points[0][0]-points[1][0],points[0][1]-points[1][1]);
+   const old=found.find(t=>t.value===code.data&&Math.hypot(t.x-x,t.y-y)<span*.4);
+   if(old){if(!old.channels.includes(channel))old.channels.push(channel);return}
+   found.push({value:code.data,points,x,y,span,channels:[channel]});
+  }
+  function scan(a,channel,left,top,width,height,limit,boost,target=false){
+   const scale=Math.min(boost?2:1,limit/Math.max(width,height));
+   const cw=Math.round(width*scale),ch=Math.round(height*scale);
+   if(Math.min(cw,ch)<18)return;
+   const sx=width/cw,sy=height/ch,pad=8,W=cw+2*pad,H=ch+2*pad;
+   const gray=new Uint8Array(cw*ch);
+   let min=255,max=0,edges=0;
+   for(let y=0,i=0;y<ch;y++){
+    const off=(top+Math.floor((y+.5)*sy))*w+left;
+    let prev=0;
+    for(let x=0;x<cw;x++,i++){
+     const v=gray[i]=a[off+Math.floor((x+.5)*sx)];
+     if(v<min)min=v;if(v>max)max=v;
+     if(v!==prev)edges++;prev=v;
+    }
+   }
+   if(min===max||edges<38)return;
+   // Skip high-entropy low bits at coarse scales. Smaller crops still get checked.
+   if(!target&&edges>cw*ch*.39)return;
+   if(!target&&channel&&edges>cw*ch*.18)return;
+   if(!target&&edges>cw*ch*.07&&cw*ch>100000)return;
+   if(!target&&found.some(f=>f.channels.includes(channel)&&f.x>=left&&f.x<=left+width&&f.y>=top&&f.y<=top+height))return;
+   const data=new Uint8ClampedArray(W*H*4);
+   data.fill(255);
+   function decode(binary){
+    for(let y=0,i=0;y<ch;y++){
+     for(let x=0,k=((y+pad)*W+pad)*4;x<cw;x++,k+=4,i++){
+      const v=binary?(gray[i]>(min+max)/2?255:0):(gray[i]-min)*255/(max-min);
+      data[k]=data[k+1]=data[k+2]=v;
+     }
+    }
+    return jsQR(data,W,H,{inversionAttempts:'attemptBoth'});
+   }
+   let code=decode(false);
+   if(!code&&!channel&&boost&&max-min>3)code=decode(true);
+   if(!code?.data)return;
+   save(code,channel,left,top,sx,sy,pad);
+   // Mask one detection at a time so another code in the same tile can surface.
+   for(let n=0;n<5;n++){
+    const loc=code.location,pts=[loc.topLeftCorner,loc.topRightCorner,loc.bottomLeftCorner,loc.bottomRightCorner];
+    const l=Math.max(0,Math.floor(Math.min(...pts.map(p=>p.x)))-1),r=Math.min(W,Math.ceil(Math.max(...pts.map(p=>p.x)))+1);
+    const t=Math.max(0,Math.floor(Math.min(...pts.map(p=>p.y)))-1),b=Math.min(H,Math.ceil(Math.max(...pts.map(p=>p.y)))+1);
+    for(let y=t;y<b;y++)data.fill(255,(y*W+l)*4,(y*W+r)*4);
+    code=jsQR(data,W,H,{inversionAttempts:'attemptBoth'});
+    if(!code?.data)break;
+    save(code,channel,left,top,sx,sy,pad);
+   }
+  }
+  // Look for aligned runs around finder squares before decoding a busy background.
+  function locate(a,ch){
+   const centers=[];
+   for(let y=0;y<h;y++){
+    let u=0,v=0,r=0,s=0,t=1,prev=a[y*w];
+    for(let x=1;x<w;x++){
+     const val=a[y*w+x];
+     if(val===prev){t++;continue}
+     if(u&&u===v&&s===t&&Math.abs(u-s)<=u*.35&&Math.abs(r-3*u)<=u*.6&&Math.abs(val-prev)>=2){
+      const cx=Math.floor(x-t-s-r/2);
+      const mid=a[y*w+cx];
+      let lo=y,hi=y;
+      while(lo>0&&y-lo<4*u&&a[(lo-1)*w+cx]===mid)lo--;
+      while(hi<h-1&&hi-y<4*u&&a[(hi+1)*w+cx]===mid)hi++;
+      const cy=(hi+lo)>>1;
+      if(Math.abs(hi-lo+1-3*u)<=.6*u&&cy>=3*u&&cy+3*u<h&&
+         a[(cy-3*u)*w+cx]===mid&&a[(cy+3*u)*w+cx]===mid&&
+         a[(cy-2*u)*w+cx]===val&&a[(cy+2*u)*w+cx]===val){
+       if(centers.length<240&&!centers.some(p=>p.x===cx&&p.y===cy))centers.push({x:cx,y:cy,m:u});
+      }
+     }
+     u=v;v=r;r=s;s=t;t=1;prev=val;
+    }
+   }
+   let tries=0;
+   for(const p of centers){
+    const m=p.m;
+    for(const q of centers){
+     const d=Math.abs(q.x-p.x);
+     if(q.m!==m||Math.abs(p.y-q.y)>m||d<13*m||d>171*m)continue;
+     if(!centers.some(r=>r.m===m&&Math.abs(r.x-p.x)<=m&&Math.abs(Math.abs(r.y-p.y)-d)<=m))continue;
+     const r=centers.find(r=>r.m===m&&Math.abs(r.x-p.x)<=m&&Math.abs(Math.abs(r.y-p.y)-d)<=m);
+     if(++tries>36)return;
+     const l=Math.max(0,Math.min(p.x,q.x)-5*m),top=Math.max(0,Math.min(p.y,r.y)-5*m);
+     scan(a,ch,l,top,Math.min(w-l,d+10*m),Math.min(h-top,d+10*m),1000,true,true);
+    }
+   }
+  }
+  for(const [a,ch] of planes)locate(a,ch);
+  const steps=[1,2,3,4,8].filter(n=>n===1||Math.min(w,h)/n>=38);
+  const jobs=[];
+  if(w>1.35*h||h>1.35*w){
+   for(let i=0;i<2;i++)jobs.push({n:2,left:w>h?i*(w>>1):0,top:h>w?i*(h>>1):0,width:w>h?w>>1:w,height:h>w?h>>1:h,corner:true});
+  }
+  for(const n of steps){
+   const pad=n===1?0:.22;
+   for(let i=0;i<n*n;i++){
+    const x=i%n,y=Math.floor(i/n);
+    const left=Math.max(0,Math.floor((x-pad)*w/n)),top=Math.max(0,Math.floor((y-pad)*h/n));
+    const right=Math.min(w,Math.ceil((x+1+pad)*w/n)),bottom=Math.min(h,Math.ceil((y+1+pad)*h/n));
+    jobs.push({n,left,top,width:right-left,height:bottom-top,corner:(x===0||x===n-1)&&(y===0||y===n-1)});
+   }
+  }
+  jobs.sort((a,b)=>(a.n===1?-1:a.corner?0:1)-(b.n===1?-1:b.corner?0:1));
+  let last=0;
+  for(let i=0;i<jobs.length;i++){
+   const {n,left,top,width,height,corner}=jobs[i];
+   if(n>1&&found.some(f=>f.span>Math.max(width,height)*.72&&f.x>=left&&f.y>=top&&f.x<left+width&&f.y<top+height))continue;
+   for(const [a,ch] of planes){
+    if(n>1&&found.some(f=>f.channels.includes(ch)&&f.span>Math.min(width,height)*.55&&Math.abs(f.x-left-width/2)<width*.32&&Math.abs(f.y-top-height/2)<height*.32))continue;
+    scan(a,ch,left,top,width,height,n===1?650:n===8?420:290,(n===8||corner||n===steps.at(-1))&&Math.max(width,height)<380);
+   }
+   if(performance.now()-last>220){postMessage({progress:Math.floor(100*(i+1)/jobs.length),found});last=performance.now()}
+   if(found.length>=64)break;
+  }
+  // A low-contrast QR may be legible only after revealing its least significant bit.
+  for(const f of found){
+   if(!f.channels.includes('')||f.channels.length<2)continue;
+   let lo=255,hi=0;
+   const r=f.span*.34;
+   for(let y=Math.max(0,Math.floor(f.y-r));y<Math.min(h,f.y+r);y+=2)
+    for(let x=Math.max(0,Math.floor(f.x-r));x<Math.min(w,f.x+r);x+=2){
+     const v=lum[y*w+x];lo=Math.min(lo,v);hi=Math.max(hi,v);
+    }
+   if(hi-lo>24)f.channels=[''];else f.channels=f.channels.filter(Boolean);
+  }
+  postMessage({found});
  };
 }
 function findPlanes(){
+ const scanSource=visualSource;
  return new Promise((resolve,reject)=>{
   const w=imageCanvas.width,h=imageCanvas.height;
   const pixels=imageContext.getImageData(0,0,w,h).data;
   const url=URL.createObjectURL(new Blob([$('raf-jsqr').textContent,'\n;(',planeReader.toString(),')();'],{type:'text/javascript'}));
   try{
    const worker=clueWorker=new Worker(url);
-   worker.onmessage=e=>{worker.terminate();if(worker===clueWorker)clueWorker=null;resolve(e.data)};
+   worker.onmessage=e=>{
+    if(worker!==clueWorker)return;
+    const {progress,found}=e.data;
+    if(progress!==undefined){
+     autoInfo.textContent=rt('Пошук QR','Поиск QR','QR scan','QR taraması')+' · '+progress+'% · '+found.length;
+     if(found.length&&visualSource===scanSource){qrOwner=scanSource;qrRegions=found;drawRegions()}
+     return;
+    }
+    worker.terminate();clueWorker=null;resolve(found);
+   };
    worker.onerror=()=>{worker.terminate();reject(Error('QR'))};
    worker.postMessage({pixels,w,h},[pixels.buffer]);
   }finally{URL.revokeObjectURL(url)}
@@ -20223,10 +20395,15 @@ async function autoClues(file){
  const failed=[];
  const more=group(null,rt('Інші поля','Другие поля','More fields','Diğer alanlar'));
  let original=[];
- const qr=findPlanes().then(({list,contrast})=>{
+ const qr=findPlanes().then(found=>{
   if(job!==clueGeneration||visualSource!==source)return;
-  for(const [value,channel] of list){
-   if(contrast>24&&original.includes(value))continue;
+  qrRegions=found;qrOwner=source;drawRegions();
+  original=[...new Set([...original,...found.filter(f=>f.channels.includes('')).map(f=>f.value)])];
+  const seen=new Set();
+  for(const hit of found){
+   const value=hit.value,channel=hit.channels[0];
+   if(!channel||seen.has(value)||found.some(f=>f.value===value&&f.channels.includes('')))continue;
+   seen.add(value);
    const id='lsb-'+channel;
    original=original.filter(t=>t!==value);
    rn('strong',rt('Прихований QR','Скрытый QR','Hidden QR','Gizli QR')+' · '+uiText('Младший бит '+channel.toUpperCase()),autoQr);
@@ -20235,11 +20412,11 @@ async function autoClues(file){
    const toggle=rb(actions,'',()=>{
     if(job!==clueGeneration||visualSource!==source)return;
     const next=$('channel').value===id?'original':id;
-    resetVisualControls();$('channel').value=next;syncVisualControls();paintVisual();layoutVisualZoom();clearQr();scanVisual(true);syncClueButtons();
+    resetVisualControls();$('channel').value=next;syncVisualControls();paintVisual();layoutVisualZoom();clearQr();showRegionResults();syncClueButtons();
    });
    toggle.dataset.plane=id;
    syncClueButtons();
-   if(autoQr.querySelector('[data-plane]')===toggle && edit===clueEdit && visualSource===source && $('channel').value==='original')toggle.click();
+   if(autoQr.querySelector('[data-plane]')===toggle && !found.some(f=>f.channels.includes('')) && edit===clueEdit && visualSource===source && $('channel').value==='original')toggle.click();
    rb(actions,uiText('Проверить дальше'),()=>nextInput(value));
   }
  }).catch(()=>failed.push('QR'));
@@ -20265,16 +20442,19 @@ async function autoClues(file){
   if((obj.GPSLatitude!=null||obj.latitude!=null)&&!seen.size)rn('p',rt('Є технічні метадані. Відкрий EXIF для деталей.','Есть технические метаданные. Открой EXIF.','Technical metadata found. Open EXIF for details.','Üst veri bulundu. EXIF bölümüne bakın.'),autoMeta);
  }).catch(()=>failed.push('EXIF'));
  clearTimeout(qrTimer);
- try{
-  scanVisual(true);
-  original=qrText?qrList.childElementCount?qrText.split('\n'):[qrText]:[];
- }catch{failed.push('QR')}
+ $('qr-status').textContent=rt('Пошук QR…','Поиск QR…','Scanning QR…','QR taranıyor…');
  await Promise.all([qr,meta]);
- if(job!==clueGeneration)return;
+ if(job!==clueGeneration||visualSource!==source)return;
+ if(qrRegions.length){
+  const title=rt('Знайдено QR','Найдено QR','QR codes found','Bulunan QR')+' · '+qrRegions.length;
+  autoTitle.textContent=title;
+  showRegionResults();
+ }
  for(const text of original){
   rn('strong','QR',autoPlain);rn('pre',text,autoPlain);
   rb(autoPlain,uiText('Проверить дальше'),()=>nextInput(text));
  }
+ if(!qrRegions.length)$('qr-status').textContent=rt('QR не знайдено','QR не найден','No QR found','QR bulunamadı');
  autoInfo.textContent=failed.length?rt('Не вдалося перевірити ','Не удалось проверить ','Could not check ','Kontrol edilemedi ')+failed.join(', '):
   autoPlain.childElementCount||autoQr.childElementCount||autoMeta.childElementCount?rt('Можливі підказки','Возможные подсказки','Possible clues','Olası ipuçları'):
   rt('Прихованих QR і текстових метаданих не виявлено.','Скрытые QR и текстовые метаданные не обнаружены.','No hidden QR or text metadata detected.','Gizli QR veya metin üst verisi bulunamadı.');

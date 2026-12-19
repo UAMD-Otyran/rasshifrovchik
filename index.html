@@ -65,6 +65,10 @@ const pageLanguage = lookupLanguage();
 .media-timeline{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:4px 12px;align-items:center;margin:10px 0 0}.media-timeline input{grid-column:1/-1;margin:0;width:100%;padding:2px 0;accent-color:var(--accent)}.media-timeline output{font-variant-numeric:tabular-nums;white-space:nowrap}.media-result{margin:14px 0}.media-result video{margin-top:6px}
 .capture-player{display:block;max-width:100%;max-height:65vh;background:#111;border-radius:8px;margin-block:12px}#listen-spectrum{width:100%;height:auto;background:#111;margin-block:12px}#listen-level{width:min(100%,300px)}
 .result-link{color:var(--accent)}
+details>button,details>.row>button,details>div>button{max-width:100%;overflow-wrap:anywhere}
+details>input[type=file],details>label>input[type=file]{max-width:100%}
+#raf-qr-list:empty, #raf-qr-list+pre:empty,pre:empty:not([id]){display:none}
+#raf-encoding{max-width:100%}
 </style>
 <main id="drop" hidden>
 <header>
@@ -383,7 +387,7 @@ const pageLanguage = lookupLanguage();
 <section id="archive-panel" class="box" hidden>
   <h2>Архивы</h2>
 <p class="sub">Открой архив, чтобы посмотреть список файлов и выбрать нужный.</p>
-  <label>Выбери архив <input id="archive-file" type="file" accept=".rar,.zip,.tar,.gz,.tgz,.docx,.xlsx,.pptx,.epub,.apk,.jar,.odt,.ods,.odp"></label>
+  <label>Выбери архив <input id="archive-file" type="file" accept=".7z,.rar,.zip,.tar,.gz,.tgz,.docx,.xlsx,.pptx,.epub,.apk,.jar,.odt,.ods,.odp"></label>
   <form id="archive-form" class="row media-controls">
     <button type="button" id="archive-back" hidden>К родительскому архиву</button>
     <label id="archive-password-label">Пароль <input id="archive-password" type="password" autocomplete="off" maxlength="255" placeholder="Если архив запаролен"></label>
@@ -16425,7 +16429,8 @@ function decodeNotes(input) {
 }
 function decodeText(raw, key, layersOnly = false) {
   const input = raw.trim();
-  if (!input) return [];
+  if (!input && !raw) return [];
+  if (!input) { const special=[];rafText(raw,(name,value,rank)=>special.push({name,value,rank}),layersOnly);return special; }
   const results = [];
   function add(name, value, rank = 1, layer = false) {
     if (layersOnly && !layer) return;
@@ -16435,6 +16440,7 @@ function decodeText(raw, key, layersOnly = false) {
   function attempt(name, fn, rank, layer = false) {
     try { add(name,fn(),rank,layer); } catch {}
   }
+  rafText(raw,add,layersOnly);
   for (const [label,value] of (layersOnly ? [] : detectMatrixResults(input))) add(uiText('Матрицы · ')+label,value,7);
   const pigpenTokens = input.match(/[┘┴└┤□├┐┬┌∨><∧][·•.]?|[^\s]/gu);
   if (pigpenTokens?.every(token=>token==='/' || pigpenLetters.has(token.replace(/[•.]$/u,'·')))) {
@@ -16678,6 +16684,7 @@ function decodeText(raw, key, layersOnly = false) {
   return results.sort((a,b)=>b.rank-a.rank);
 }
 function tab(name) {
+  if(name!=='image') rafAbort?.abort();
   stopDisplayOnNavigation(name);
   if (name!=='image') {
     stopVideoReverse(false);
@@ -16697,6 +16704,7 @@ function tab(name) {
 }
 function nextInput(value) {
   tab('text');
+  keepClue();
   $('input').value = value.slice(0,$('input').maxLength);
   update();
   $('input').focus();
@@ -17282,7 +17290,8 @@ function update() {
   const key = $('key').value.trim();
   const result = decodeText(raw,key);
   updateChains(raw,key,result);
-  autoVigenere(raw,key);
+  if (result.some(x=>x.layer && /Base(32|64).*UTF-8/.test(x.name) && /\p{L}/u.test(x.value))) stopVigenere();
+  else autoVigenere(raw,key);
   const merged = new Map();
   for (const item of result) {
     if (merged.has(item.value)) merged.get(item.value).push(item.name);
@@ -17360,6 +17369,8 @@ function update() {
     }
     cards.append(card);
   }
+  const lowPriority = document.createDocumentFragment();
+  if (/^[A-Za-z]+$/.test(videoId) || /^(.)\1+$/.test(videoId)) lowPriority.append(cards);
   for (const [value,names] of merged) {
     const card = document.createElement('article');
     const heading = document.createElement('h3');
@@ -17395,6 +17406,7 @@ function update() {
     card.append(body,controls);
     cards.append(card);
   }
+  cards.append(lowPriority);
   $('results').replaceChildren(cards);
   const count = merged.size+Number(possibleVideo)+Number(possibleDrive)+Number(possibleImgur);
   $('status').textContent = !raw.trim() ? uiText('Результаты появятся здесь.') : count ?
@@ -17660,8 +17672,11 @@ window.addEventListener('pointerup',endVisualDrag);
 window.addEventListener('pointercancel',endVisualDrag);
 
 function clearQr() {
+  codeResult.replaceChildren();
+  diffCanvas.hidden=true;diffStatus.textContent='';diffInput.value='';
   clearTimeout(qrTimer);
   qrText = '';
+  $('raf-qr-list')?.replaceChildren();
   $('qr-status').textContent = '';
   $('image-send').hidden = true;
 }
@@ -17713,6 +17728,7 @@ function scanVisual(fullSize=false) {
           readQr(source.drawable,source.width,source.height,360,[128,192,224]);
       }
     }
+    if(fullSize || !qrText) rafQrTiles();
     $('qr-status').textContent = qrText ? 'QR: '+qrText :
       uiText('QR не найден. Попробуй кадр, на котором код целиком виден и находится в фокусе.');
   } catch {
@@ -17748,6 +17764,7 @@ function showVisual(drawable,originalWidth,originalHeight,time=null) {
   queueQrScan();
 }
 function closeVisualSource() {
+  rafReset();
   resetOcrResult();
   stopVideoReverse(false);
   visualSource?.drawable.close?.();
@@ -17774,6 +17791,7 @@ function closeVisualSource() {
 async function loadVisual(file,kind) {
   const job = ++visualGeneration;
   closeVisualSource();
+  rafMedia(file,kind);
   if (kind==='video') {
     $('image-status').textContent = uiText('Читаю видео…');
     videoFile = file;
@@ -18008,8 +18026,8 @@ $('video-seek').onsubmit = event => {
   event.preventDefault();
   seekVideo($('video-time').valueAsNumber);
 };
-$('video-back').onclick = () => seekVideo(video.currentTime-.04);
-$('video-forward').onclick = () => seekVideo(video.currentTime+.04);
+$('video-back').onclick = () => seekVideo(video.currentTime-rafStep());
+$('video-forward').onclick = () => seekVideo(video.currentTime+rafStep());
 $('video-capture').onclick = () => {
   stopVideoReverse(false);
   video.pause();
@@ -18200,6 +18218,7 @@ async function decodeAudioFile(file,duration) {
   return buffer;
 }
 async function loadAudio(file) {
+  musicJob++;tv.hidden=true;musicOut.replaceChildren();
   const generation = ++audioGeneration;
   ++spectrumGeneration;
   stopReverse();
@@ -18441,7 +18460,9 @@ function readFsk(sample,rate,start,end,zero,one,baud) {
   if (frames<8 || Math.abs(zero-one)/baud<.5) {
     throw Error(uiText('Для этой скорости тоны слишком близки. Проверь частоты и бит/с.'));
   }
-  const limit = Math.min(Math.floor((end-start)/period+1e-9),Math.floor(120*baud),$('input').maxLength);
+  // Audio resampling may shorten the interval by a sample.
+  const count = Math.floor((end-start+Math.min(1,period*.04))/period+1e-9);
+  const limit = Math.min(count,Math.floor(120*baud),$('input').maxLength);
   const weights = [zero,one].map(f=>2*Math.cos(2*Math.PI*f*stride/rate));
   let bits = '';
   for (let i=0;i<limit;i++) {
@@ -18450,7 +18471,7 @@ function readFsk(sample,rate,start,end,zero,one,baud) {
     const strongest = Math.max(a,b);
     bits += energy/frames>1e-8 && strongest>.14*energy*frames && strongest>1.5*Math.min(a,b) ? (a>b?'0':'1') : '?';
   }
-  return {bits,truncated:limit<Math.floor((end-start)/period+1e-9)};
+  return {bits,truncated:limit<count};
 }
 function clearFsk() {
   $('fsk-status').textContent = '';
@@ -19015,6 +19036,7 @@ function loadArchive(file,format,nested=false,back=false) {
   } else if (!back) archiveParents.length = 0;
   currentArchiveFormat = format;
   endArchiveTask();
+  docInfo.replaceChildren();
   archiveFile = file;
   archiveZip = null;
   $('archive-save-zip').hidden = true;
@@ -19276,6 +19298,12 @@ async function dispatchFile(file,allowedKinds,nested=false) {
   const job = ++fileSelection;
   queueFileScan(file);
   fileNotice('');
+  if (/\.7z$/i.test(file.name)&&(!allowedKinds||allowedKinds.includes('archive'))){
+    tab('archive');seven.open=true;handleSeven(file);return true;
+  }
+  if (/\.midi?$/i.test(file.name)&&(!allowedKinds||allowedKinds.includes('audio'))){
+    tab('audio');music.open=true;readMidiFile(file);return true;
+  }
   try {
     const result = await inspectFile(file,allowedKinds);
     if (job!==fileSelection) return false;
@@ -19283,7 +19311,7 @@ async function dispatchFile(file,allowedKinds,nested=false) {
       case 'image':
       case 'video':
         tab('image');
-        await loadVisual(result.mime && file.type!==result.mime ? file.slice(0,file.size,result.mime) : file,result.kind);
+        await loadVisual(result.mime && file.type!==result.mime ? new File([file],file.name,{type:result.mime}) : file,result.kind);
         break;
       case 'audio':
         tab('audio');
@@ -19365,10 +19393,23 @@ async function renderFilePreview() {
   const file = previewFile;
   const offset = Math.max(0,Math.min(file.size,Math.trunc($('file-preview-offset').valueAsNumber || 0)));
   $('file-preview-offset').value = offset;
-  const bytes = new Uint8Array(await file.slice(offset,offset+previewPageSize).arrayBuffer());
+  const modeSelected = $('file-preview-mode').value;
+  const encoding = $('raf-encoding').value;
+  const extra = modeSelected==='hex' ? 0 : 4;
+  let bytes = new Uint8Array(await file.slice(offset,offset+previewPageSize+extra).arrayBuffer());
+  let cut = Math.min(bytes.length,previewPageSize);
+  if(extra && cut<bytes.length) {
+    if (encoding==='utf-8') while(cut<bytes.length && (bytes[cut]&192)===128 && cut<previewPageSize+3) cut++;
+    if (encoding.startsWith('utf-16')) {
+      const unit=new DataView(bytes.buffer).getUint16(cut-2,encoding==='utf-16le');
+      if(unit>=0xd800&&unit<=0xdbff) cut+=2;
+    }
+  }
+  bytes=bytes.subarray(0,cut);
   if (job!==previewJob) return;
   const mode = $('file-preview-mode').value;
-  const text = new TextDecoder().decode(bytes);
+  $('file-preview-next').dataset.step=bytes.length;
+  const text = new TextDecoder(encoding).decode(bytes);
   const value = mode==='hex' ? previewHex(bytes,offset) : mode==='strings' ?
     (text.match(/[\p{L}\p{N}\p{P}\p{S} ]{4,}/gu)||[]).join('\n') : text;
   $('file-preview-value').textContent = value || (bytes.length ? uiText('Читаемые строки не найдены.') : uiText('Пустой блок.'));
@@ -19392,11 +19433,15 @@ async function openFilePreview(file) {
   if (job!==previewJob) return;
   $('file-preview-image').hidden = !detectedImage(sample);
   $('file-preview-image').onclick = () => dispatchFile(file,['image']);
-  try {
-    typedText(sample,file.size>sample.length);
-    $('file-preview-mode').value = 'text';
-  } catch {
-    $('file-preview-mode').value = 'hex';
+  const bom=hasBytes(sample,[255,254])?'utf-16le':hasBytes(sample,[254,255])?'utf-16be':'utf-8';
+  $('raf-encoding').value=bom;
+  $('file-preview-mode').value='text';
+  try { typedText(sample,file.size>sample.length); }
+  catch {
+    const legacy=new TextDecoder('windows-1251').decode(sample);
+    if(!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(legacy)&&/[А-Яа-яЇїІіЄєҐґЁё]{3}/.test(legacy)&&!detectedImage(sample))
+      $('raf-encoding').value='windows-1251';
+    else $('file-preview-mode').value='hex';
   }
   await renderFilePreview();
 }
@@ -19410,7 +19455,7 @@ $('file-preview-input').onchange = event => {
 $('file-preview-mode').onchange = renderFilePreview;
 $('file-preview-offset').onchange = renderFilePreview;
 $('file-preview-next').onclick = () => {
-  $('file-preview-offset').value = ($('file-preview-offset').valueAsNumber||0)+previewPageSize;
+  $('file-preview-offset').value = ($('file-preview-offset').valueAsNumber||0)+Number($('file-preview-next').dataset.step||previewPageSize);
   renderFilePreview();
 };
 let fileScanWorker;
@@ -19497,7 +19542,7 @@ function stopDisplayCapture(message=uiText('Захват остановлен.')
   captureVideo.hidden = true;
   captureFrozen.hidden = true;
   captureFrozen.width = captureFrozen.height = 1;
-  $('capture-pause').textContent = uiText('Пауза видео');
+  queueMicrotask(pauseText);
   $('capture-pause').setAttribute('aria-pressed','false');
   $('capture-pause').disabled = true;
   $('listen-level').value = 0;
@@ -19833,6 +19878,429 @@ $('listen-analyze').onclick = () => finishActiveFragment('analyze');
 $('listen-ogg').onclick = () => finishActiveFragment('ogg');
 $('listen-download').onclick = () => finishActiveFragment('download');
 window.addEventListener('pagehide',()=>stopDisplayCapture());
+
+// ARG tools. All user data stays in the tab.
+function rt(uk,ru,en,tr){return ({uk,ru,en,tr})[uiLanguage]||en}
+function rn(tag,txt='',parent=null){
+ const el=document.createElement(tag); el.textContent=txt; parent?.append(el);return el;
+}
+function rb(parent,label,fn){
+ const b=rn('button',label,parent); b.type='button'; b.onclick=fn; return b;
+}
+function group(parent,title){
+ const el=rn('details','',parent);rn('summary',title,el);return el;
+}
+function row(parent){const r=rn('div','',parent);r.className='row';return r}
+function rafText(raw,add,layers){
+ const s=raw.trim();
+ const hex=c=>'U+'+c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0');
+ const invisible=/[\u00a0\u00ad\u034f\u061c\u180e\u2000-\u200f\u202a-\u202f\u205f-\u206f\ufeff]|[\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+ const found=[...raw.matchAll(invisible)];
+ if(found.length&&!layers){
+  add(rt('Приховані символи','Скрытые символы','Hidden characters','Gizli karakterler')+' · '+found.length,found.slice(0,128).map(m=>(m.index+1)+' · '+hex(m[0])).join('\n'),12);
+  add(rt('Без прихованих символів','Без скрытых символов','Clean text','Temiz metin'),raw.replace(invisible,c=>/[\u00a0\u2000-\u200a\u202f\u205f]/.test(c)?' ':''),10);
+  const chars=found.map(m=>m[0]),pair=[...new Set(chars)];
+  if(pair.length===2&&chars.length>=8) for(const zero of pair)add(hex(zero)+' = 0',chars.map(c=>c===zero?'0':'1').join(''),9,true);
+  const tags=chars.filter(c=>c.codePointAt(0)>=0xe0020&&c.codePointAt(0)<=0xe007e);
+  if(tags.length)add('Unicode Tags',tags.map(c=>String.fromCharCode(c.codePointAt(0)-0xe0000)).join(''),11);
+ }
+ if(!layers&&/\p{Script=Cyrillic}/u.test(s)&&/\p{Script=Latin}/u.test(s)){
+  const pair='АAВBЕEІIКKМMНHОOРPСCТTХXаaеeіiоoрpсcхxуy';
+  const similar=[...new Set([...s].filter(c=>pair.includes(c)))];
+  if(similar.length)add(rt('Кирилиця та латиниця','Кириллица и латиница','Mixed scripts','Karışık alfabeler'),similar.map(c=>c+' · '+hex(c)+' · '+(c.charCodeAt(0)>127?'CYR':'LAT')).join('\n'),11);
+ }
+ if(!s||s.length>4096)return;
+ if(/[🇦-🇿]/u.test(s))add("Emoji → A-Z",s.replace(/[🇦-🇿]/gu,c=>String.fromCharCode(c.codePointAt(0)-0x1f1e6+65)),6,true);
+ if(s.includes("⃣"))add("Emoji → 0-9",s.replace(/([0-9*#])️?⃣/gu,"$1"),6,true);
+ const utf=b=>new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(b));
+ const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+ if(s.length>=3&&s.length%3!==1&&[...s].every(c=>alphabet.includes(c))){
+  try{
+   const bytes=[];
+   for(let i=0;i<s.length;i+=3){
+    const triple=i+2<s.length,n=alphabet.indexOf(s[i])+45*alphabet.indexOf(s[i+1])+(triple?2025*alphabet.indexOf(s[i+2]):0);
+    if(n>(triple?65535:255))throw Error();
+    if(triple)bytes.push(n>>8); bytes.push(n&255);
+   }
+   add('Base45 → UTF-8',utf(bytes),5,true);
+  }catch{}
+ }
+ if(!layers&&/^[A-Za-z0-9]{3,512}$/.test(s)){
+  for (const [name,abc,v] of [['Base36','0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',s.toUpperCase()],['Base62','0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',s],['Base62 (a–z, A–Z)','0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ',s]]){
+   let n=0n; for(const c of v)n=n*BigInt(abc.length)+BigInt(abc.indexOf(c));
+   let h=n.toString(16);if(h.length%2)h='0'+h;
+   try{const txt=utf(h.match(/../g).map(x=>parseInt(x,16)));if(/\p{L}{2}/u.test(txt))add(name+' → UTF-8',txt,3,true)}catch{}
+  }
+ }
+ if(!layers&&/^[01]{8}(?:\s+[01]{8})*$/.test(s)){
+  const data=s.split(/\s+/).map(x=>{let n=parseInt(x,2);n^=n>>1;n^=n>>2;return n^(n>>4)});
+  try{add('Gray → UTF-8',utf(data),2,true)}catch{}
+ }
+}
+const saved=group(null,rt('Історія підказок у цій вкладці','История подсказок в этой вкладке','Clue history in this tab','Sekme geçmişi'));
+$('input').parentElement.insertBefore(saved,$('input').nextSibling);
+const historyRows=rn('div','',saved);
+const clues=[];
+function keepClue(){
+ const v=$('input').value;if(!v.trim()||clues[0]===v)return;
+ if(clues.includes(v))clues.splice(clues.indexOf(v),1);
+ clues.unshift(v);clues.length=Math.min(clues.length,20);historyRows.replaceChildren();
+ for(const t of clues)rb(historyRows,t.slice(0,60)+(t.length>60?'…':''),()=>{$('key').value='';nextInput(t)});
+}
+$('run').addEventListener('click',keepClue);
+$('input').addEventListener('change',keepClue);
+rb(saved,uiText('Очистить'),()=>{clues.length=0;historyRows.replaceChildren()});
+const enc=rn('select');enc.id='raf-encoding';enc.setAttribute('aria-label','Encoding');
+for(const e of ['utf-8','utf-16le','utf-16be','windows-1251','koi8-u','koi8-r','ibm866','windows-1252'])enc.add(new Option(e.toUpperCase(),e));
+$('file-preview-mode').parentElement.after(enc);
+enc.onchange=()=>{$('file-preview-mode').value='text';$('file-preview-offset').value=0;renderFilePreview()};
+const compare=group(null,rt('Порівняти два файли','Сравнить два файла','Compare two files','İki dosyayı karşılaştır'));
+$('file-preview-value').after(compare);
+const pairInput=rn('input','',compare);pairInput.type='file';pairInput.multiple=true;
+const pairOut=rn('pre','',compare);let pairJob=0;
+pairInput.onchange=async()=>{
+ const job=++pairJob,files=[...pairInput.files];pairOut.textContent='';
+ if(files.length!==2||files.some(f=>f.size>MAX_FILE_BYTES)){pairOut.textContent='2 × ≤ 200 MB';return}
+ const [a,b]=files,range=Math.max(a.size,b.size),lines=[];let count=0;
+ const byte=v=>v==null?'--':v.toString(16).padStart(2,'0');
+ try{
+ for(let i=0;i<range;i+=262144){
+  const [x,y]=await Promise.all(files.map(async f=>new Uint8Array(await f.slice(i,i+262144).arrayBuffer())));
+  if(job!==pairJob)return;
+  for(let j=0;j<Math.max(x.length,y.length);j++)if(x[j]!==y[j]){
+   if(count++<100)lines.push('0x'+(i+j).toString(16)+'   '+byte(x[j])+' → '+byte(y[j]));
+  }
+  pairOut.textContent=Math.round(i*100/range)+'%';
+ }
+ pairOut.textContent=a.name+' ↔ '+b.name+'\nΔ '+count+' B\n'+lines.join('\n')+(count>100?'\n…':'');
+ }catch(e){if(job===pairJob)pairOut.textContent=e.message}
+};
+
+
+const qrList=row(null);qrList.id='raf-qr-list';$('qr-status').after(qrList);
+function rafQrTiles(){
+ const w=imageCanvas.width,h=imageCanvas.height,values=new Set(qrText?[qrText]:[]);
+ qrList.replaceChildren();
+ if(Math.min(w,h)<48)return;
+ const tile=rn('canvas'),ctx=tile.getContext('2d',{willReadFrequently:true});
+ const rects=w>1.35*h?[[0,0,.5,1],[.5,0,.5,1]]:h>1.35*w?[[0,0,1,.5],[0,.5,1,.5]]:[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]];
+ for(const [x,y,a,b] of rects){
+  const scale=Math.min(1,740/Math.max(a*w,b*h));
+  tile.width=Math.round(a*w*scale);tile.height=Math.round(b*h*scale);
+  ctx.drawImage(imageCanvas,x*w,y*h,w*a,h*b,0,0,tile.width,tile.height);
+  const text=readQr(tile,tile.width,tile.height,740);if(text)values.add(text);
+ }
+ qrText=[...values].join('\n');
+ if(values.size>1)[...values].forEach((t,i)=>rb(qrList,'QR '+(i+1),()=>nextInput(t)));
+}
+const libs=new Map();
+function fetchRafLib(name,src,integrity){
+ if(window[name])return Promise.resolve(window[name]);
+ if(!libs.has(name))libs.set(name,new Promise((ok,fail)=>{
+  const script=rn('script');script.src='https://cdn.jsdelivr.net/npm/'+src;script.integrity=integrity;script.crossOrigin='anonymous';
+  script.onload=()=>ok(window[name]);script.onerror=()=>{libs.delete(name);fail(Error('CDN · '+name))};document.head.append(script);
+ }));
+ return libs.get(name);
+}
+const moreCodes=rn('div'),codeResult=rn('pre');
+$('image-scan').parentElement.after(moreCodes);
+const codeButton=rb(moreCodes,'Data Matrix · Aztec · PDF417 · EAN · Code 128',async()=>{
+ const gen=visualGeneration,source=visualSource;
+ codeButton.disabled=true;codeResult.textContent='…';
+ try{
+  const z=await fetchRafLib('ZXing','@zxing/library@0.21.3/umd/index.min.js','sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB');
+  if(gen!==visualGeneration||source!==visualSource)return;
+  const c=rn('canvas'),scale=Math.min(1,1900/Math.max(imageCanvas.width,imageCanvas.height));
+  c.width=imageCanvas.width*scale;c.height=imageCanvas.height*scale;
+  const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(imageCanvas,0,0,c.width,c.height);
+  const px=ctx.getImageData(0,0,c.width,c.height).data,gray=new Uint8ClampedArray(px.length/4);
+  for(let i=0;i<gray.length;i++)gray[i]=(px[4*i]+2*px[4*i+1]+px[4*i+2])>>2;
+  const reader=new z.MultiFormatReader(),bitmap=new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,c.width,c.height)));
+  const result=reader.decode(bitmap,new Map([[z.DecodeHintType.TRY_HARDER,true]]));
+  codeResult.textContent=z.BarcodeFormat[result.getBarcodeFormat()]+' · '+result.getText()+'\n';
+  rb(codeResult,uiText('Проверить дальше'),()=>nextInput(result.getText()));
+ }catch(e){if(source===visualSource)codeResult.textContent=e.message?.startsWith('CDN')?e.message:rt('Код не знайдено','Код не найден','No code found','Kod bulunamadı')}
+ finally{codeButton.disabled=false}
+});
+moreCodes.append(codeResult);
+const metadata=rn('div'),metaOut=rn('pre');$('image-file').parentElement.after(metadata);
+let rafFile=null,rafAbort=null,gifDecoder=null,gifFrame=0;
+const metaBtn=rb(metadata,'EXIF · GPS · XMP',async()=>{
+ const file=rafFile;metaOut.textContent='…';
+ try{
+  const lib=await fetchRafLib('exifr','exifr@7.1.3/dist/full.umd.js','sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5');
+  const data=await lib.parse(file,{xmp:true,iptc:true});
+  if(rafFile===file)metaOut.textContent=data?JSON.stringify(data,(k,v)=>ArrayBuffer.isView(v)?v.byteLength+' B':v,2).slice(0,32000):'EXIF ∅';
+ }catch(e){if(rafFile===file)metaOut.textContent=e.message}
+});
+const gifTools=row(metadata),gifInfo=rn('span','',gifTools);metadata.append(metaOut);
+async function gifMove(delta){
+ const file=rafFile;
+ try{
+  if(!window.ImageDecoder)throw Error('ImageDecoder ∅');
+  const d=gifDecoder??=new ImageDecoder({data:file.stream(),type:'image/gif'});
+  await d.completed;await d.tracks.ready;
+  const n=d.tracks.selectedTrack.frameCount;
+  gifFrame=(gifFrame+delta+n)%n;
+  const {image}=await d.decode({frameIndex:gifFrame});
+  if(d!==gifDecoder){image.close();return}
+  const c=rn('canvas'),size=visualSize(image.displayWidth,image.displayHeight);c.width=size.width;c.height=size.height;
+  c.getContext('2d').drawImage(image,0,0,c.width,c.height);image.close();
+  showVisual(c,c.width,c.height);gifInfo.textContent=(gifFrame+1)+' / '+n;
+ }catch(e){if(file===rafFile)gifInfo.textContent=e.message}
+}
+rb(gifTools,'← GIF',()=>gifMove(-1));rb(gifTools,'GIF →',()=>gifMove(1));
+const fps=rn('input');fps.type='number';fps.value=25;fps.min=1;fps.max=240;fps.step='any';fps.className='compact-input';fps.id='raf-fps';
+const fpsLabel=rn('label','FPS ');fpsLabel.append(fps);$('video-back').before(fpsLabel);
+function rafStep(){return 1/clamp(fps.valueAsNumber||25,1,240)}
+function stepLabel(){
+ for(const [id,sign] of [['video-back','−'],['video-forward','+']]){
+  $(id).textContent=sign+Number(rafStep().toFixed(5))+' s';$(id).setAttribute('aria-label',$(id).textContent);
+ }
+}
+fps.oninput=stepLabel;stepLabel();
+const scanTools=group($('video-tools'),rt('Пошук QR і коротких спалахів','Поиск QR и коротких вспышек','Scan QR and flashes','QR ve flaş tara'));
+const scanRow=row(scanTools),stride=rn('input');stride.type='number';stride.min=1;stride.max=600;stride.value=1;stride.className='compact-input';
+rn('label',rt('Крок у кадрах ','Шаг в кадрах ','Frame interval ','Kare aralığı '),scanRow).append(stride);
+const scanStart=rb(scanRow,'▶ QR + Δ',scanFrames),scanStop=rb(scanRow,'■',()=>rafAbort?.abort()),scanInfo=rn('p','',scanTools),hits=rn('div','',scanTools);
+scanStop.disabled=true;
+function rafReset(){
+ rafAbort?.abort();gifDecoder?.close();gifDecoder=null;gifFrame=0;rafFile=null;
+ hits.replaceChildren();scanInfo.textContent=metaOut.textContent=gifInfo.textContent=codeResult.textContent='';metadata.hidden=true;
+}
+rafReset();
+function rafMedia(file,kind){
+ rafFile=file;metadata.hidden=kind==='video';gifTools.hidden=!/\.gif$/i.test(file.name);metaBtn.hidden=!/\.(jpg|jpeg|png|webp|heic|avif|tiff?)$/i.test(file.name);
+}
+function frameReady(v,event,signal,action){
+ return new Promise((resolve,reject)=>{
+  function finish(e){clearTimeout(timer);v.removeEventListener(event,finish);v.removeEventListener('error',finish);signal.removeEventListener('abort',finish);e?.type===event?resolve():reject(Error('Media · '+(e?.type||'timeout')))}
+  const timer=setTimeout(finish,10000);
+  v.addEventListener(event,finish);v.addEventListener('error',finish);signal.addEventListener('abort',finish);action();
+ });
+}
+async function scanFrames(){
+ const duration=getVideoDuration();if(!videoUrl||!duration)return;
+ const ac=rafAbort=new AbortController(),sig=ac.signal,source=videoUrl,delta=rafStep()*clamp(Math.round(stride.valueAsNumber||1),1,600);
+ const v=rn('video'),c=rn('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});
+ hits.replaceChildren();scanStart.disabled=true;scanStop.disabled=false;scanInfo.textContent='…';
+ const codes=new Set();let prev=null,prev2=null,total=0;
+ function hit(t,label){if(hits.childElementCount<150)rb(hits,t.toFixed(3)+' s · '+label,()=>seekVideo(t))}
+ try{
+  v.muted=true;v.preload='auto';await frameReady(v,'loadeddata',sig,()=>v.src=source);
+  const scale=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight));c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
+  for(let i=0;i*delta<duration&&!sig.aborted;i++){
+   const t=i*delta;
+   if(i)await frameReady(v,'seeked',sig,()=>v.currentTime=t);
+   if(sig.aborted)break;
+   ctx.drawImage(v,0,0,c.width,c.height);
+   const data=ctx.getImageData(0,0,c.width,c.height).data;
+   const code=jsQR(data,c.width,c.height,{inversionAttempts:'attemptBoth'})?.data;
+   if(code&&!codes.has(code)){codes.add(code);hit(t,'QR '+code.slice(0,60))}
+   let sum=0,n=0;for(let j=0;j<data.length;j+=124){sum+=data[j+1];n++}
+   const lum=sum/n;
+   if(prev2!==null&&Math.abs(prev-prev2)>38&&Math.abs(prev-lum)>38&&Math.abs(prev2-lum)<22)hit(t-delta,'Δ');
+   prev2=prev;prev=lum;total++;
+   scanInfo.textContent=Math.min(100,Math.floor((t+delta)*100/duration))+'% · '+total+' · QR '+codes.size;
+  }
+ }catch(e){if(!sig.aborted)scanInfo.textContent=e.message}
+ finally{v.removeAttribute('src');v.load();scanStart.disabled=false;scanStop.disabled=true;if(source===videoUrl&&sig.aborted)scanInfo.textContent+=' ■';rafAbort=null}
+}
+const pauseText=()=>{$('capture-pause').textContent=$('capture-pause').getAttribute('aria-pressed')==='true'?rt('Відновити перегляд','Возобновить просмотр','Resume preview','Önizlemeye dön'):rt('Зафіксувати кадр','Заморозить кадр','Freeze preview','Kareyi dondur')};
+pauseText();
+$('capture-pause').addEventListener('click',pauseText);
+
+
+
+const diffBox=group($('visual-editor'),rt('Порівняти з іншим зображенням','Сравнить с другим изображением','Compare another image','Başka bir resimle karşılaştır'));
+const diffInput=rn('input','',diffBox);diffInput.type='file';diffInput.accept='image/*';
+const diffStatus=rn('p','',diffBox),diffCanvas=rn('canvas','',diffBox);
+diffCanvas.style.maxWidth='100%';diffCanvas.hidden=true;
+diffInput.onchange=async()=>{
+ const file=diffInput.files[0],source=visualSource;
+ if(!file||!source)return;
+ diffCanvas.hidden=true;
+ try{
+  if(file.size>MAX_FILE_BYTES)throw Error('> 200 MB');
+  const img=await createImageBitmap(file);
+  try{
+   if(source!==visualSource||file!==diffInput.files[0])return;
+   const w=imageCanvas.width,h=imageCanvas.height;
+   if(w!==img.width||h!==img.height)throw Error(w+'×'+h+' ≠ '+img.width+'×'+img.height);
+   diffCanvas.width=w;diffCanvas.height=h;
+   const ctx=diffCanvas.getContext('2d',{willReadFrequently:true});
+   ctx.drawImage(img,0,0);
+   let count=0;
+   for(let j=0;j<h;j+=128){
+    const height=Math.min(128,h-j),a=imageContext.getImageData(0,j,w,height).data,b=ctx.getImageData(0,j,w,height),d=b.data;
+    for(let i=0;i<d.length;i+=4){
+     const delta=Math.max(...[0,1,2,3].map(k=>Math.abs(d[i+k]-a[i+k])));
+     if(delta)count++;
+     d[i]=d[i+1]=d[i+2]=delta?Math.min(255,48+delta*6):0;d[i+3]=255;
+    }
+    ctx.putImageData(b,0,j);
+   }
+   diffStatus.textContent='Δ '+count+' / '+w*h+' px';diffCanvas.hidden=false;
+  }finally{img.close()}
+ }catch(e){diffStatus.textContent=e.message}
+};
+const music=group($('audio-panel'),rt('Ноти з мелодії або MIDI','Ноты из мелодии или MIDI','Melody or MIDI to notes','Melodi veya MIDI notaları'));
+const midiInput=rn('input','',rn('label','MIDI ',music));midiInput.type='file';midiInput.accept='.mid,.midi';
+const musicOut=rn('pre','',music);
+let musicJob=0;
+function noteResult(notes){
+ musicOut.replaceChildren();
+ if(!notes.length){musicOut.textContent='∅';return}
+ const value=notes.slice(0,3000).join(' ');
+ musicOut.textContent=value+'\n';
+ rb(musicOut,uiText('Проверить дальше'),()=>nextInput('Notes: '+value));
+}
+midiInput.onchange=()=>readMidiFile(midiInput.files[0]);
+async function readMidiFile(file){
+ const job=++musicJob;if(!file)return;
+ try{
+  if(file.size>4000000)throw Error('MIDI > 4 MB');
+  musicOut.textContent='…';
+  const MidiReader=await fetchRafLib('Midi','@tonejs/midi@2.0.28/build/Midi.js','sha384-oayW9+sNK13nMFV3qwnFvUVk2XMCOleWoCgn4Ng3VLzGbgWNGDsc7RE4InhhvpQe');
+  const data=await file.arrayBuffer();if(job!==musicJob)return;
+  if(!asciiAt(new Uint8Array(data),'MThd'))throw Error('MIDI ∅');
+  const song=new MidiReader(data);
+  noteResult(song.tracks.flatMap(t=>t.notes).sort((a,b)=>a.ticks-b.ticks).map(n=>n.name));
+ }catch(e){if(job===musicJob)musicOut.textContent=e.message}
+};
+rb(music,rt('Оцінити ноти · один голос, до 60 с','Оценить ноты · один голос, до 60 с','Estimate notes · monophonic, 60 s max','Nota tahmini · tek ses, en çok 60 sn'),async()=>{
+ if(!audioBuffer){musicOut.textContent='Audio ∅';return}
+ const job=++musicJob,{start,end,rate}=audioInterval(audioBuffer),read=signalReader(audioBuffer,$('audio-channel').value);
+ const size=4096,re=new Float64Array(size),im=new Float64Array(size),notes=[];
+ let last=-1;
+ for(let i=start;i+size<=Math.min(end,start+60*rate);i+=size/2){
+  if(job!==musicJob)return;
+  for(let k=0;k<size;k++)re[k]=read(i+k)*(.5-.5*Math.cos(2*Math.PI*k/size));
+  im.fill(0);fft(re,im);
+  const mag=k=>Math.hypot(re[k],im[k]);
+  let peak=Math.ceil(75*size/rate);
+  for(let k=peak+1;k<Math.min(size/2-1,2000*size/rate);k++)if(mag(k)>mag(peak))peak=k;
+  if(mag(peak)<5){last=-1;continue}
+  const a=mag(peak-1),b=mag(peak),c=mag(peak+1),freq=(peak+.5*(a-c)/(a-2*b+c||1))*rate/size;
+  const n=Math.round(69+12*Math.log2(freq/440));
+  if(n!==last)notes.push('C C# D D# E F F# G G# A A# B'.split(' ')[n%12]+(Math.floor(n/12)-1));
+  last=n;
+  if(i% (size*10)===start%(size*10))await new Promise(r=>setTimeout(r,0));
+ }
+ if(job===musicJob)noteResult(notes);
+});
+const docMeta=group($('archive-panel'),'DOCX · XLSX · PPTX · ODT · ODS · ODP / Metadata');
+const docInfo=rn('pre','',docMeta);
+rb(docMeta,'docProps/core.xml · meta.xml',async()=>{
+ const f=archiveFile;if(!f){docInfo.textContent='∅';return}
+ try{
+  const lib=await fetchRafLib('fflate','fflate@0.8.2/umd/index.js','sha384-DT0Ls0mO7JmjTnT+oBuMhEJzYJO1zUqzuuMXNdnOmOQRIpN2BgSjvBV/j50NngIT');
+  if(f.size>32000000)throw Error('Metadata > 32 MB');
+  const data=new Uint8Array(await f.arrayBuffer());
+  if(f!==archiveFile)return;
+  const selected=lib.unzipSync(data,{filter:e=>['docProps/core.xml','docProps/app.xml','meta.xml'].includes(e.name)&&e.originalSize<524288&&e.size<524288});
+  const lines=[];
+  for(const v of Object.values(selected)){
+   const xml=new TextDecoder().decode(v);if(/<!DOCTYPE/i.test(xml))continue;
+   const root=new DOMParser().parseFromString(xml,'application/xml');
+   for(const node of root.querySelectorAll('*'))if(!node.childElementCount&&node.textContent)lines.push(node.localName+' · '+node.textContent);
+  }
+  docInfo.textContent=lines.join('\n').slice(0,24000)||'∅';
+ }catch(e){if(f===archiveFile)docInfo.textContent=e.message}
+});
+
+
+
+const seven=group($('archive-panel'),'7z · ≤ 32 MB');
+const sevenInput=rn('input','',seven);sevenInput.type='file';sevenInput.accept='.7z';
+const sevenStatus=rn('p','',seven),sevenList=rn('div','',seven);
+let sevenWorker=null,sevenJob=0;
+const cancel7=rb(seven,'■',()=>{sevenJob++;sevenWorker?.terminate();sevenStatus.textContent='■';cancel7.disabled=true});
+cancel7.disabled=true;
+function runSeven(){
+ self.onmessage=async({data:{file,wasmBinary,name,size}})=>{
+  try{
+   const output=new Uint8Array(name?size:1048576);let n=0;
+   const zip=await SevenZip({wasmBinary,noInitialRun:true,stdin:()=>null,stdout:b=>{if(b==null)return;if(n>=output.length)throw Error('7z · limit');output[n++]=b}});
+   zip.FS.writeFile('input.7z',new Uint8Array(await file.arrayBuffer()));
+   const code=zip.callMain(name?['x','-so','-spd','-y','input.7z','--',name]:['l','-ba','-slt','-sccUTF-8','input.7z']);
+   if(code||name&&size!==n)throw Error('7z · '+code);
+   postMessage({bytes:output.subarray(0,n)},[output.buffer]);
+  }catch(e){postMessage({error:String(e).slice(0,160)})}
+ };
+}
+async function handleSeven(file,name='',size=0){
+ sevenWorker?.terminate();const job=++sevenJob;
+ if(!name)sevenList.replaceChildren();
+ cancel7.disabled=false;sevenStatus.textContent='…';
+ let timeout;
+ function finish(s){if(job!==sevenJob)return;clearTimeout(timeout);sevenWorker?.terminate();sevenStatus.textContent=s;cancel7.disabled=true}
+ try{
+  if(file.size>32000000||!hasBytes(new Uint8Array(await file.slice(0,6).arrayBuffer()),[55,122,188,175,39,28]))throw Error('7z · ≤ 32 MB');
+  const get=async(ext,integrity)=>{
+   const r=await fetch('https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.'+ext,{integrity,signal:AbortSignal.timeout(30000)});
+   if(!r.ok)throw Error('7z · CDN');return ext==='wasm'?r.arrayBuffer():r.text();
+  };
+  const [js,wasmBinary]=await Promise.all([get('umd.js','sha384-gi7D8QKpBIrWP4tOkPvadxq2SK/IPHBqWNLFg+48XPfW7mKVb0pxrz4rT/UCLHEh'),get('wasm','sha384-H9Y2QJq2/oAPJMt88VZUjDwml6ze+vc8r8KFdob2xPeSHHGstEyKtYVMTqyaWFPV')]);
+  if(job!==sevenJob)return;
+  const url=URL.createObjectURL(new Blob([js,'\n(',runSeven.toString(),')()'],{type:'text/javascript'}));
+  const worker=sevenWorker=new Worker(url);URL.revokeObjectURL(url);
+  timeout=setTimeout(()=>finish('7z · timeout'),30000);
+  worker.onerror=e=>finish(e.message);
+  worker.onmessage=({data:{bytes,error}})=>{
+   if(job!==sevenJob)return;
+   if(error)return finish(error);
+   if(name){
+    finish(name);openFilePreview(new File([bytes],name.split(/[\\/]/).pop()));return;
+   }
+   const entries=new TextDecoder().decode(bytes).replace(/\r/g,'').trim().split(/\n\n+/);
+   finish('7z · '+entries.length);
+   for(const block of entries.slice(0,2000)){
+    const path=block.match(/^Path = (.+)$/m)?.[1],length=Number(block.match(/^Size = (\d+)$/m)?.[1]);
+    if(!path)continue;
+    const b=rb(sevenList,path+' · '+length+' B',()=>handleSeven(file,path,length));
+    b.disabled=!(length>0&&length<=32000000)||/^Encrypted = \+|^Attributes = D/m.test(block)||path.startsWith('@');
+   }
+  };
+  worker.postMessage({file,wasmBinary,name,size},[wasmBinary]);
+ }catch(e){finish(e.message)}
+}
+sevenInput.onchange=()=>{if(sevenInput.files[0])handleSeven(sevenInput.files[0])};
+const sstv=group($('audio-tools'),'SSTV · Martin M1');
+rn('p',rt('У полі «Від» вкажи початок першого синхроімпульсу рядка після заголовка.','В поле «От» укажи начало первого синхроимпульса строки после заголовка.','Set From to the first line sync after the header.','Başlangıcı ilk satır senkronuna ayarla.'),sstv);
+const tv=rn('canvas','',sstv);tv.width=320;tv.height=256;tv.style.maxWidth='100%';tv.hidden=true;
+rb(sstv,'▶ Martin M1',()=>{
+ if(!audioBuffer)return;
+ const {rate,start,end}=audioInterval(audioBuffer),sample=signalReader(audioBuffer,$('audio-channel').value);
+ const ctx=tv.getContext('2d'),img=ctx.createImageData(320,256);
+ const line=.446446,segment=.146432;
+ for(let y=0;y<256;y++){
+  const base=start+rate*(y*line+.005434);
+  if(base>=end)break;
+  for(const [idx,ch] of [1,2,0].entries()){
+   let last=-1;
+   const offset=base+rate*idx*(segment+.000572);
+   let prev=sample(Math.floor(offset)-1);
+   for(let k=Math.floor(offset);k<Math.min(end,offset+rate*segment);k++){
+    const cur=sample(k);
+    if(prev<=0&&cur>0){
+     const at=k-cur/(cur-prev);
+     if(last>=0){
+      const lum=Math.round((rate/(at-last)-1500)*255/800);
+      const left=Math.max(0,Math.round((last-offset)*320/(rate*segment))),right=Math.min(320,Math.round((at-offset)*320/(rate*segment)));
+      for(let x=left;x<right;x++){const i=(320*y+x)*4;img.data[i+ch]=lum;img.data[i+3]=255}
+     }
+     last=at;
+    }
+    prev=cur;
+   }
+  }
+ }
+ ctx.putImageData(img,0,0);tv.hidden=false;
+});
+rb(sstv,uiText('Сохранить PNG'),()=>{if(!tv.hidden)tv.toBlob(blob=>downloadBlob(blob,'Martin-M1.png'))});
+
+
 
 
 });

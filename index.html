@@ -373,7 +373,7 @@ details>input[type=file],details>label>input[type=file]{max-width:100%}
     </div>
   </div>
   <h3>Звук</h3>
-  <p class="sub">Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до двух минут.</p>
+  <p class="sub">Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до 40 минут.</p>
   <div class="row">
     <button type="button" id="listen-fragment" disabled>Начать фрагмент</button>
     <button type="button" id="listen-analyze" disabled>Сразу в анализ Морзе</button>
@@ -15876,7 +15876,7 @@ const messages = {
   "Остановить": ["Зупинити","Stop","Durdur"],
   "Пауза": ["Пауза","Pause","Duraklat"],
   "Открыть кадр в редакторе": ["Відкрити кадр у редакторі","Open frame in editor","Kareyi düzenleyicide aç"],
-  "Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до двух минут.": ["Увімкни передачу звуку. Якщо браузер підтримує вибране джерело, відразу почнеться запис тривалістю до двох хвилин.","Enable audio sharing. If your browser supports the selected source, recording will start immediately and run for up to two minutes.","Kaynağı seçerken sesi paylaşmayı etkinleştir. Tarayıcı destekliyorsa iki dakikaya kadar kayıt hemen başlar."],
+  "Отметь «Поделиться звуком». Если браузер поддерживает этот источник, сразу начнётся запись до 40 минут.": ["Увімкни передачу звуку. Якщо браузер підтримує вибране джерело, відразу почнеться запис тривалістю до 40 хвилин.","Enable audio sharing. If your browser supports the selected source, recording will start immediately and run for up to 40 minutes.","Kaynağı seçerken sesi paylaşmayı etkinleştir. Tarayıcı destekliyorsa 40 dakikaya kadar kayıt hemen başlar."],
   "Начать фрагмент": ["Почати фрагмент","Start clip","Klip kaydını başlat"],
   "Сразу в анализ Морзе": ["Одразу до аналізу Морзе","Analyse clip as Morse","Doğrudan Mors analizine gönder"],
   "Скачать OGG": ["Завантажити OGG","Download OGG","OGG indir"],
@@ -16153,7 +16153,7 @@ const messages = {
   "Фрагмент готов.": ["Фрагмент готовий.","Clip ready.","Klip hazır."],
   "Не удалось сохранить фрагмент. Дай звуку проиграть несколько секунд и начни новый фрагмент.": ["Не вдалося зберегти фрагмент. Дай звуку пограти кілька секунд і почни новий фрагмент.","Could not save the clip. Let the audio play for a few seconds and start a new clip.","Klip kaydedilemedi. Sesi birkaç saniye oynat ve yeni bir klip başlat."],
   "Завершить фрагмент": ["Завершити фрагмент","Finish clip","Klibi bitir"],
-  "Записывается фрагмент до двух минут.": ["Записую фрагмент тривалістю до двох хвилин.","Recording a clip of up to two minutes.","En fazla iki dakikalık klip kaydediliyor."],
+  "Записывается фрагмент до 40 минут.": ["Записую фрагмент тривалістю до 40 хвилин.","Recording a clip of up to 40 minutes.","En fazla 40 dakikalık klip kaydediliyor."],
   "Браузер не поддерживает сохранение фрагмента.": ["Браузер не підтримує збереження фрагментів.","This browser cannot save clips.","Tarayıcı klibi kaydetmeyi desteklemiyor."],
   "Рафиончик": ["Рафіончик","Rafionchik","Rafionçik"],
   "Исполняемый файл Windows (PE)": ["Виконуваний файл Windows (PE)","Windows executable (PE)","Windows çalıştırılabilir dosyası (PE)"],
@@ -20041,8 +20041,8 @@ function startListenFragment() {
     fragmentJob = fragment;
     capturedClip = null;
     $('listen-fragment').textContent = uiText('Завершить фрагмент');
-    $('listen-fragment-status').textContent = uiText('Записывается фрагмент до двух минут.');
-    fragment.timer = setTimeout(finishActiveFragment,120_000);
+    $('listen-fragment-status').textContent = uiText('Записывается фрагмент до 40 минут.');
+    fragment.timer = setTimeout(finishActiveFragment,40*60_000);
     syncFragmentControls();
   } catch {
     $('listen-fragment-status').textContent = uiText('Браузер не поддерживает сохранение фрагмента.');

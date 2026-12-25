@@ -298,7 +298,18 @@ details>input[type=file],details>label>input[type=file]{max-width:100%}
 <section id="audio-panel" hidden class="box">
 <h2>Звук и спектрограмма</h2><label>Загрузи аудио <input id="audio-file" type="file"></label>
 <audio id="player" controls hidden></audio>
-<div class="row media-controls">
+<div id="long-audio-panel" hidden>
+  <audio id="long-audio-player" controls preload="metadata" style="width:100%"></audio>
+  <div class="row">
+    <button type="button" id="long-audio-play">Начать просмотр</button>
+    <button type="button" id="long-audio-mark">Отметить время</button>
+    <output id="long-audio-time"></output>
+  </div>
+  <canvas id="long-audio-spectrum" width="720" height="250" style="width:100%;height:auto;background:#111;margin-block:12px" aria-label="Live spectrogram"></canvas>
+  <p id="long-audio-hint" class="sub"></p>
+  <textarea id="long-audio-marks" rows="4" spellcheck="false" aria-label="Timecodes" style="width:100%" hidden></textarea>
+</div>
+<div id="audio-static-controls" class="row media-controls">
 <label>Канал <select id="audio-channel"><option value="mix">Смешанный</option><option value="left">Левый</option><option value="right">Правый</option><option value="difference">Разность (L − R)</option></select></label>
 <label>Окно FFT <select id="fft"><option>512</option><option selected>1024</option><option>2048</option><option>4096</option></select></label>
 <label>Верхняя частота, Гц <input id="freq" type="number" min="100" value="12000" step="100" style="width:105px"></label>
@@ -16721,6 +16732,7 @@ function tab(name) {
   if (name!=='audio') {
     stopReverse();
     $('player').pause();
+    $('long-audio-player').pause();
   }
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === name;
@@ -18395,7 +18407,125 @@ async function decodeAudioFile(file,duration) {
   }
   return buffer;
 }
+// Long recordings use the same rolling 12-second display as live capture.
+// Only the current media frames are decoded; the bounded PCM tools stay unchanged.
+let longAudioSource, longAudioAnalyser, longAudioTimer=0;
+const longAudioPlayer=$('long-audio-player'), longAudioCanvas=$('long-audio-spectrum');
+const longAudioCanvasContext=longAudioCanvas.getContext('2d');
+const longAudioTimes=new Float64Array(240);
+let longAudioLimit=12000;
+function longAudioClock(time) {
+  const ms=Math.round(Math.max(0,time)*1000);
+  const pad=(n,w=2)=>String(n).padStart(w,'0');
+  return pad(Math.floor(ms/3600000))+':'+pad(Math.floor(ms/60000)%60)+':'+pad(Math.floor(ms/1000)%60)+'.'+pad(ms%1000,3);
+}
+function clearLongAudioSpectrum() {
+  longAudioCanvasContext.clearRect(0,0,720,250);
+  longAudioTimes.fill(NaN);
+}
+function stopLongAudioTimer() {
+  clearInterval(longAudioTimer);
+  longAudioTimer=0;
+}
+function resetLongAudio() {
+  stopLongAudioTimer();
+  longAudioPlayer.pause();
+  longAudioPlayer.removeAttribute('src');
+  longAudioPlayer.load();
+  $('long-audio-panel').hidden=true;
+  $('audio-static-controls').hidden=false;
+  $('long-audio-marks').value='';
+  $('long-audio-marks').hidden=true;
+  clearLongAudioSpectrum();
+}
+function showLongAudio(duration) {
+  const player=$('player');
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  player.hidden=true;
+  $('audio-static-controls').hidden=true;
+  $('long-audio-panel').hidden=false;
+  $('long-audio-play').textContent=rt('Почати перегляд','Начать просмотр','Start playback','Oynat');
+  $('long-audio-mark').textContent=rt('Позначити час','Отметить время','Mark time','Zamanı işaretle');
+  $('long-audio-time').textContent=longAudioClock(0);
+  $('long-audio-hint').textContent=rt('Рухома спектрограма: 12 секунд, 0–12 кГц. Натисни на фрагмент, щоб додати його час.','Движущаяся спектрограмма: 12 секунд, 0–12 кГц. Нажми на фрагмент, чтобы добавить его время.','Rolling spectrogram: 12 seconds, 0–12 kHz. Click a fragment to mark its time.','12 saniyelik spektrogram. Zamanı işaretlemek için grafiğe tıkla.');
+  $('audio-status').textContent=rt('Довгий файл: потоковий режим без повного розпакування. Натисни «Почати перегляд».','Длинный файл: потоковый режим без полной распаковки. Нажми «Начать просмотр».','Long file: streaming mode without full PCM decoding. Press Start playback.','Uzun dosya: akış modu.')+(Number.isFinite(duration)?' · '+longAudioClock(duration):'');
+  clearLongAudioSpectrum();
+  longAudioPlayer.src=audioUrl;
+}
+function addLongAudioMark(time) {
+  if (!Number.isFinite(time)) return;
+  const marks=$('long-audio-marks');
+  marks.hidden=false;
+  marks.value+=(marks.value?'\n':'')+longAudioClock(time);
+}
+async function startLongAudio() {
+  const generation=audioGeneration;
+  if ($('long-audio-panel').hidden) return;
+  try {
+    const context=getAudioContext();
+    if (!longAudioSource) {
+      longAudioAnalyser=context.createAnalyser();
+      longAudioAnalyser.fftSize=2048;
+      longAudioAnalyser.smoothingTimeConstant=.25;
+      longAudioSource=context.createMediaElementSource(longAudioPlayer);
+      longAudioSource.connect(longAudioAnalyser);
+      longAudioAnalyser.connect(context.destination);
+    }
+    await context.resume();
+    if (generation!==audioGeneration || $('long-audio-panel').hidden || longAudioPlayer.paused) return;
+    if (longAudioTimer) return;
+    const bins=new Uint8Array(longAudioAnalyser.frequencyBinCount);
+    const strip=longAudioCanvasContext.createImageData(3,250);
+    longAudioLimit=Math.min(12000,context.sampleRate/2);
+    longAudioTimer=setInterval(()=>{
+      if(longAudioPlayer.paused || longAudioPlayer.seeking || longAudioPlayer.readyState<2) return;
+      longAudioAnalyser.getByteFrequencyData(bins);
+      longAudioCanvasContext.drawImage(longAudioCanvas,3,0,717,250,0,0,717,250);
+      for(let y=0;y<250;y++) {
+        const v=bins[Math.min(bins.length-1,Math.round((249-y)/249*longAudioLimit*longAudioAnalyser.fftSize/context.sampleRate))];
+        for(let x=0;x<3;x++) {
+          const offset=(y*3+x)*4;
+          strip.data[offset]=12+v*.94;
+          strip.data[offset+1]=16+v*.75;
+          strip.data[offset+2]=26+v*.35;
+          strip.data[offset+3]=255;
+        }
+      }
+      longAudioCanvasContext.putImageData(strip,717,0);
+      longAudioTimes.copyWithin(0,1);
+      longAudioTimes[239]=longAudioPlayer.currentTime;
+      $('long-audio-time').textContent=longAudioClock(longAudioPlayer.currentTime);
+    },50);
+  } catch(error) {
+    if(generation===audioGeneration) $('audio-status').textContent=rt('Не вдалося запустити спектрограму. Спробуй Chrome або Edge.','Не удалось запустить спектрограмму. Попробуй Chrome или Edge.','Could not start the spectrogram. Try Chrome or Edge.','Spektrogram başlatılamadı.');
+  }
+}
+$('long-audio-play').onclick=async()=>{
+  try {
+    const context=getAudioContext();
+    const resume=context.resume();
+    await longAudioPlayer.play();
+    await resume;
+    await startLongAudio();
+  } catch(error) {
+    $('audio-status').textContent=rt('Не вдалося відтворити файл.','Не удалось воспроизвести файл.','Could not play file.','Dosya oynatılamadı.');
+  }
+};
+longAudioPlayer.addEventListener('play',startLongAudio);
+longAudioPlayer.addEventListener('pause',stopLongAudioTimer);
+longAudioPlayer.addEventListener('ended',stopLongAudioTimer);
+longAudioPlayer.addEventListener('seeking',clearLongAudioSpectrum);
+longAudioPlayer.addEventListener('timeupdate',()=>{$('long-audio-time').textContent=longAudioClock(longAudioPlayer.currentTime)});
+$('long-audio-mark').onclick=()=>addLongAudioMark(longAudioPlayer.currentTime);
+longAudioCanvas.onclick=event=>{
+  const bounds=longAudioCanvas.getBoundingClientRect();
+  const i=Math.max(0,Math.min(239,Math.floor((event.clientX-bounds.left)/bounds.width*240)));
+  addLongAudioMark(longAudioTimes[i]);
+};
 async function loadAudio(file) {
+  resetLongAudio();
   musicJob++;tv.hidden=true;musicOut.replaceChildren();
   const generation = ++audioGeneration;
   ++spectrumGeneration;
@@ -18426,6 +18556,10 @@ async function loadAudio(file) {
   try {
     await waitForMediaMetadata(player);
     if (generation !== audioGeneration) return;
+    if (Number.isFinite(player.duration) && !audioFitsMemory(player.duration,getAudioContext().sampleRate)) {
+      showLongAudio(player.duration);
+      return null;
+    }
     const data = await decodeAudioFile(file,player.duration);
     if (generation !== audioGeneration) return;
     audioBuffer = data;
